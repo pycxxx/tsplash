@@ -29,6 +29,11 @@ $(BUILD)/tsplash: $(OBJECTS) $(BUILD)/src/main.mm.o $(SOURCES)
 $(BUILD)/%_tests: $(OBJECTS) $(BUILD)/tests/%_tests.mm.o $(SOURCES)
 	$(LINK)
 
+# For bench/resources.py.
+$(BUILD)/monitor.dylib: bench/monitor.mm
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -dynamiclib $< -framework Foundation -framework Metal -o $@
+
 .SECONDARY:
 
 HEADERS := $(wildcard kernels/*.h kernels/splash/*.h)
