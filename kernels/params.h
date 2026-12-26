@@ -9,6 +9,8 @@
 // Rows a dense encoder tile computes at once; row buffers are padded to it.
 #define TS_TILE_ROWS 64u
 #define TS_TILE_COLUMNS 64u
+// Inputs it takes at a time.
+#define TS_DENSE_CHUNK 128u
 // Output columns a decoder block interleaves: one per SIMD lane.
 #define TS_LANES 32u
 #define TS_BLOCKS_PER_GROUP 4u

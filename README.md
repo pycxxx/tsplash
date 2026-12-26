@@ -30,53 +30,66 @@ build/tsplash --model nano --draft nano-draft --json a.wav # same text, faster; 
 35 s are cut at the quietest point in the last 5 s of each window and the texts
 rejoined, as the official processor does.
 
-The decoder's weights are quantised to int8 at load (a scale per 64 inputs);
-`--weights bf16` keeps them as they are. The encoder always runs in BF16.
+The weights are quantised to int8 at load, the encoder's with a scale per output and
+the decoder's with one per 64 inputs. `--weights bf16` keeps them as they are, and
+needs almost twice the memory. Convolutions, embeddings, norms and the
+cross-attention's inputs stay in BF16 either way.
 
-Tested only on an M5 Pro. GPUs without neural accelerators (before M5) take
-other kernels, which the unit tests cover, but no such Mac has been tried.
+Tested only on an M5 Pro with 64 GB of memory. GPUs without neural accelerators
+(before M5) take other kernels, which the unit tests cover, but no such Mac has been tried.
 
 ## Accuracy
 
 Against the transcripts that the checkpoints ship (`tests/samples.json`:
 Transformers in FP32, 28 FLEURS clips in both styles):
 
-| Model | Decoder | Identical | Character error rate |
+| Model | Weights | Identical | Character error rate |
 | --- | --- | ---: | ---: |
-| 2B | int8 | 54 of 56 | 0.020% |
+| 2B | int8 | 54 of 56 | 0.206% |
 | 2B | BF16 | 54 of 56 | 0.020% |
-| Nano | int8 | 54 of 56 | 0.039% |
+| Nano | int8 | 55 of 56 | 0.010% |
 | Nano | BF16 | 55 of 56 | 0.010% |
 
-The differences are a comma or a full stop, and one French word. Each is at the
-token where Transformers itself is least decided: its two best tokens are
-0.0006 to 0.031 logits apart there, where the median token's are 8 to 12.
+In int8 the 2B differs in one Polish clip, in both styles: it spells out an
+abbreviation (*p.n.e.*, BC). The other differences are single characters or words, where
+Transformers itself is least decided.
+
+A few clips say little about int8, so also against human transcripts: 533 clips of the
+FLEURS test split in 14 languages, 1.7 hours, without case and punctuation. Word
+errors leave out Chinese, Japanese and Korean:
+
+| Model | Weights | Word error rate | Character error rate |
+| --- | --- | ---: | ---: |
+| 2B | int8 | 3.57% | 1.50% |
+| 2B | BF16 | 3.54% | 1.50% |
+| Nano | int8 | 5.23% | 2.18% |
+| Nano | BF16 | 5.23% | 2.19% |
 
 ## Speed
 
-M5 Pro (20 GPU cores), macOS 27.0.1, 2026-12-26; medians of 9 runs (4 for
+MacBook Pro, M5 Pro (20 GPU cores), 64 GB of memory, macOS 27.0.1, 2026-12-26; medians of 9 runs (4 for
 batches), the engines taking turns. transcribe.cpp is `fcdf11ce` with Q8_0
 weights on Metal. Milliseconds a recording:
 
 | Model | Recording | Batch | Engine | Encoder | Decoder | Total |
 | --- | --- | ---: | --- | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | tsplash | 109.3 | 120.9 | **237.2** |
-| | | | transcribe.cpp | 203.3 | 183.4 | 390.0 |
-| 2B | Chinese, 31.1 s | 1 | tsplash | 79.5 | 81.7 | **167.0** |
-| | | | transcribe.cpp | 160.8 | 118.6 | 281.9 |
-| 2B | Chinese, 31.1 s | 8 | tsplash | 92.5 | 17.3 | **110.4** |
-| | | | transcribe.cpp | 215.1 | 156.7 | 375.1 |
-| Nano | English, 35.3 s | 1 | tsplash | 26.0 | 66.7 | **98.3** |
-| | | | transcribe.cpp | 66.5 | 107.6 | 176.9 |
-| Nano | Chinese, 31.1 s | 1 | tsplash | 17.7 | 45.1 | **67.1** |
-| | | | transcribe.cpp | 52.3 | 70.6 | 124.9 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 17.7 | 8.6 | **26.7** |
-| | | | transcribe.cpp | 44.4 | 68.8 | 115.7 |
+| 2B | English, 35.3 s | 1 | tsplash | 100.7 | 122.3 | **228.7** |
+| | | | transcribe.cpp | 198.3 | 182.8 | 383.9 |
+| 2B | Chinese, 31.1 s | 1 | tsplash | 76.7 | 80.7 | **160.8** |
+| | | | transcribe.cpp | 154.2 | 118.0 | 274.2 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 75.6 | 14.9 | **90.9** |
+| | | | transcribe.cpp | 145.9 | 117.8 | 266.0 |
+| Nano | English, 35.3 s | 1 | tsplash | 25.0 | 68.3 | **98.5** |
+| | | | transcribe.cpp | 63.0 | 114.6 | 180.0 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 17.6 | 46.6 | **68.0** |
+| | | | transcribe.cpp | 50.6 | 75.5 | 127.7 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 17.7 | 8.5 | **26.6** |
+| | | | transcribe.cpp | 44.2 | 74.7 | 120.6 |
 
 tsplash's total is wall-clock time; transcribe.cpp's is the sum of its stages.
 The recordings are transcribe.cpp's `samples/dots.wav` and `samples/zh-long.wav`.
-Under a sustained load the GPU slows down: the 2B's encoder went from 79 to
-114 ms within twelve runs back to back, which also shows in its batch of 8.
+Under a sustained load the GPU slows down: the 2B's encoder, then in BF16, once went from
+79 to 114 ms within twelve runs back to back.
 
 ```sh
 bench/compare.py --model DIR --audio en:dots.wav --audio zh:zh-long.wav \
@@ -100,20 +113,85 @@ detected), 2 runs each:
 
 | Model | Recording | Batch | Decoder, plain | Decoder, draft | Total, plain | Total, draft |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | 119.7 | 32.0 | 233.8 | **145.2** |
-| 2B | Chinese, 31.1 s | 1 | 79.7 | 20.2 | 162.4 | **102.3** |
-| 2B | FLEURS, 28 clips | 1 | 62.9 | 19.5 | 114.3 | **70.9** |
-| 2B | English, 35.3 s | 8 | 35.2 | 17.6 | 144.9 | **127.5** |
-| 2B | Chinese, 31.1 s | 8 | 15.0 | 9.1 | 94.0 | **88.2** |
-| Nano | English, 35.3 s | 1 | 67.2 | 25.4 | 97.5 | **56.0** |
-| Nano | Chinese, 31.1 s | 1 | 45.3 | 16.3 | 66.4 | **37.5** |
-| Nano | FLEURS, 28 clips | 1 | 35.3 | 13.6 | 49.1 | **27.3** |
-| Nano | English, 35.3 s | 8 | 19.8 | 13.8 | 46.7 | **40.6** |
-| Nano | Chinese, 31.1 s | 8 | 8.5 | 7.3 | 26.6 | **25.4** |
+| 2B | English, 35.3 s | 1 | 120.1 | 31.9 | 225.0 | **135.7** |
+| 2B | Chinese, 31.1 s | 1 | 83.0 | 20.5 | 164.0 | **100.8** |
+| 2B | FLEURS, 28 clips | 1 | 64.6 | 20.8 | 113.3 | **72.1** |
+| 2B | English, 35.3 s | 8 | 37.5 | 17.6 | 140.4 | **118.3** |
+| 2B | Chinese, 31.1 s | 8 | 16.5 | 9.3 | 96.7 | **86.2** |
+| Nano | English, 35.3 s | 1 | 68.7 | 26.4 | 98.3 | **55.4** |
+| Nano | Chinese, 31.1 s | 1 | 45.3 | 16.5 | 66.8 | **38.3** |
+| Nano | FLEURS, 28 clips | 1 | 35.4 | 13.7 | 48.3 | **26.3** |
+| Nano | English, 35.3 s | 8 | 20.1 | 14.2 | 45.8 | **39.9** |
+| Nano | Chinese, 31.1 s | 8 | 8.5 | 7.3 | 26.6 | **25.5** |
 
-The transcripts were the same with and without the draft in every run. More
-proposals (11 or 15) were slower than 7 in every row, and in batches of 8, 15 were
-slower than no draft in three of the four rows.
+The transcripts were the same with and without the draft in every run. Of 7,
+11 and 15 proposals, 7 were the fastest in every row but one: the 2B took 68.5 ms a
+FLEURS clip with 15. In batches of 8, Nano with 15 was slower than without a draft.
+
+## Memory
+
+Same Mac and transcribe.cpp build. "Draft" is with 7 proposals.
+
+| Model | Recording | Batch | Engine | Footprint, GB | Metal, GB |
+| --- | --- | ---: | --- | ---: | ---: |
+| 2B | English, 35.3 s | 1 | tsplash | 2.63 | 2.36 |
+| 2B | English, 35.3 s | 1 | tsplash, draft | 2.67 | 2.41 |
+| 2B | English, 35.3 s | 1 | transcribe.cpp | 0.25 | 2.62 |
+| 2B | Chinese, 31.1 s | 1 | tsplash | 2.63 | 2.36 |
+| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 2.66 | 2.41 |
+| 2B | Chinese, 31.1 s | 1 | transcribe.cpp | 0.25 | 2.61 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 2.93 | 2.62 |
+| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 2.97 | 2.67 |
+| 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 0.28 | 2.61 |
+| Nano | English, 35.3 s | 1 | tsplash | 0.89 | 0.64 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 0.93 | 0.68 |
+| Nano | English, 35.3 s | 1 | transcribe.cpp | 0.21 | 0.77 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 0.89 | 0.64 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 0.94 | 0.68 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.22 | 0.76 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 1.06 | 0.78 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.09 | 0.82 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.27 | 0.76 |
+
+**Footprint** is the process's peak memory as macOS counts it, loading included. It leaves out weights used straight
+from a mapped file, as transcribe.cpp does; **Metal**, the peak of all GPU buffers, includes them. The two overlap,
+so do not add them.
+
+## GPU power
+
+**These were measured before the encoder moved from BF16 to int8.** **GPU peak** is the highest average power over
+500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 96 to
+100% in every row.
+
+| Model | Recording | Batch | Engine | GPU peak, W | GPU energy, J |
+| --- | --- | ---: | --- | ---: | ---: |
+| 2B | English, 35.3 s | 1 | tsplash | 26.6 | 6.13 |
+| 2B | English, 35.3 s | 1 | tsplash, draft | 31.9 | 4.56 |
+| 2B | English, 35.3 s | 1 | transcribe.cpp | 27.0 | 9.16 |
+| 2B | Chinese, 31.1 s | 1 | tsplash | 29.6 | 4.89 |
+| 2B | Chinese, 31.1 s | 1 | tsplash, draft | 37.3 | 3.81 |
+| 2B | Chinese, 31.1 s | 1 | transcribe.cpp | 26.5 | 7.13 |
+| 2B | Chinese, 31.1 s | 8 | tsplash | 44.7 | 3.75 |
+| 2B | Chinese, 31.1 s | 8 | tsplash, draft | 44.9 | 3.85 |
+| 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 28.2 | 7.37 |
+| Nano | English, 35.3 s | 1 | tsplash | 22.1 | 2.15 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 23.2 | 1.34 |
+| Nano | English, 35.3 s | 1 | transcribe.cpp | 18.1 | 3.09 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 23.4 | 1.56 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 27.9 | 1.02 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 20.3 | 2.38 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 33.1 | 0.86 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 38.8 | 0.98 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 21.9 | 2.47 |
+
+A draft adds about 40 MB. It saved energy one recording at a time, and cost slightly more in a batch of 8. tsplash's
+peaks were mostly higher than transcribe.cpp's, but it finished sooner and used less energy.
+
+```sh
+make build/monitor.dylib
+bench/resources.py --model DIR --draft DIR --audio en:dots.wav --audio zh:zh-long.wav \
+    --gguf FILE --transcribe-cli PATH --batch 1 8
+```
 
 ## Tests
 

@@ -1,6 +1,7 @@
 // Tests that need no model. References in tests/data come from the official
 // Transformers code (tests/make_reference.py).
 
+#include "cohere/dense.hpp"
 #include "cohere/features.hpp"
 #include "cohere/matvec.hpp"
 #include "cohere/tokenizer.hpp"
@@ -219,6 +220,80 @@ void testProjections() {
       }
 }
 
+// The encoder's projections against the CPU, in both formats.
+void testDense(const std::filesystem::path &directory) {
+  Gpu gpu;
+  std::mt19937 random(2);
+  std::normal_distribution<float> normal;
+  constexpr uint32_t I = 256, O = 128, Rows = 70, Padded = 128;
+  std::vector<uint16_t> tensors(2 * O * I + 2 * O); // a.weight, b.weight, a.bias, b.bias
+  for (uint16_t &w : tensors) w = bf16FromFloat(0.1F * normal(random));
+  std::fill_n(tensors.begin() + 3 * I, I, uint16_t(0)); // an output without weights
+  const std::string header =
+      R"({"a.weight":{"dtype":"BF16","shape":[128,256],"data_offsets":[0,65536]},)"
+      R"("b.weight":{"dtype":"BF16","shape":[128,256],"data_offsets":[65536,131072]},)"
+      R"("a.bias":{"dtype":"BF16","shape":[128],"data_offsets":[131072,131328]},)"
+      R"("b.bias":{"dtype":"BF16","shape":[128],"data_offsets":[131328,131584]}})";
+  const auto file = directory / "dense.safetensors";
+  {
+    std::ofstream out(file, std::ios::binary);
+    const uint64_t size = header.size();
+    out.write(reinterpret_cast<const char *>(&size), 8);
+    out << header;
+    out.write(reinterpret_cast<const char *>(tensors.data()), std::streamsize(tensors.size() * 2));
+  }
+  const Safetensors weights(file);
+  id<MTLBuffer> input = gpu.buffer(Padded * I * 2);
+  auto *x = static_cast<uint16_t *>(input.contents);
+  for (uint32_t i = 0; i < Padded * I; ++i) x[i] = bf16FromFloat(normal(random));
+  const auto silu = [](double v) { return v / (1 + std::exp(-v)); };
+  for (WeightFormat format : {WeightFormat::Bf16, WeightFormat::Int8})
+    for (const std::string kernel : {"dense_plain", "dense_residual", "dense_swiglu", "dense_glu"}) {
+      const Dense dense = makeDense(gpu, weights, {"a", "b"}, I, O, true, format);
+      const bool gated = kernel == "dense_swiglu" || kernel == "dense_glu";
+      const bool wide = kernel == "dense_residual";
+      const uint32_t outputs = gated ? O : 2 * O;
+      id<MTLBuffer> output = gpu.buffer(Padded * 2 * O * 4);
+      auto *floats = static_cast<float *>(output.contents);
+      auto *halves = static_cast<uint16_t *>(output.contents);
+      for (uint32_t i = 0; i < Padded * outputs; ++i)
+        if (wide) floats[i] = 1;
+        else halves[i] = bf16FromFloat(1);
+      id<MTLCommandBuffer> commands = gpu.commands();
+      {
+        Recorder recorder(commands);
+        recordDense(recorder, gpu, kernel, dense, input, output, Rows, 0.5F);
+      }
+      finish(commands);
+      const auto got = [&](uint32_t i) { return wide ? floats[i] : floatFromBf16(halves[i]); };
+      double error = 0, size = 0;
+      bool contained = true;
+      for (uint32_t r = 0; r < Rows; ++r) {
+        std::vector<double> y(2 * O);
+        for (uint32_t n = 0; n < 2 * O; ++n) {
+          y[n] = floatFromBf16(tensors[2 * O * I + n]);
+          for (uint32_t k = 0; k < I; ++k)
+            y[n] += double(floatFromBf16(tensors[n * I + k])) * floatFromBf16(x[r * I + k]);
+        }
+        for (uint32_t n = 0; n < outputs; ++n) {
+          const double want = kernel == "dense_swiglu" ? silu(y[n]) * y[O + n]
+                              : kernel == "dense_glu"  ? y[n] / (1 + std::exp(-y[O + n]))
+                              : wide                   ? 1 + 0.5 * y[n]
+                                                       : y[n];
+          const double d = got(r * outputs + n) - want;
+          error += d * d;
+          size += want * want;
+        }
+      }
+      for (uint32_t i = Rows * outputs; i < Padded * outputs; ++i) contained &= got(i) == 1;
+      const double relative = std::sqrt(error / size);
+      const std::string name = kernel + (format == WeightFormat::Int8 ? " int8" : " bf16");
+      check(relative < (format == WeightFormat::Int8 ? 1.5e-2 : 3e-3),
+            name + ", off by " + std::to_string(relative));
+      check(contained, name + ": writes no other rows");
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -234,6 +309,7 @@ int main(int argc, char **argv) {
                            ("tsplash-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     testFiles(directory);
+    testDense(directory);
     std::filesystem::remove_all(directory);
     testProjections();
     std::printf("%d failed\n", failures);

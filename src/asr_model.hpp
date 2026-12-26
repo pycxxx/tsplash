@@ -14,7 +14,7 @@ namespace tsplash {
 
 struct LoadOptions {
   enum class Weights { Auto, Bf16, Int8 };
-  Weights decoderWeights = Weights::Auto;
+  Weights weights = Weights::Auto;
   std::filesystem::path draft; // a speculative decoding draft; empty for none
   uint32_t draftTokens = 0;    // proposed at a time; 0 for the model's default
 };

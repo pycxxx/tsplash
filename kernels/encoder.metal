@@ -36,23 +36,11 @@ kernel void rms_norm(device const float4 *x [[buffer(0)]],
 
 // ---------------------------------------------------------------------------
 // Dense projections. output[r][n] = f(sum_k input[r][k] weight[n][k] + bias[n]).
-// Grid {outputs / 64, ceil(rows / 64)} of 128 threads.
-
-template <typename Accumulator, typename Operation, typename Tensor>
-inline void accumulate(thread Operation &operation, thread Tensor &a, device bfloat *weights,
-                       uint inputs, thread Accumulator &sums) {
-  constexpr int K = 128;
-  auto b = tensor(weights, dextents<int, 2>{int(inputs), TS_TILE_COLUMNS},
-                  array<int, 2>{1, int(inputs)});
-  for (uint chunk = 0; chunk < inputs / K; ++chunk) {
-    auto a_slice = a.template slice<K, TS_TILE_ROWS>(chunk * K, 0);
-    auto b_slice = b.template slice<K, TS_TILE_COLUMNS>(chunk * K, 0);
-    operation.run(a_slice, b_slice, sums);
-    threadgroup_barrier(mem_flags::mem_none);
-  }
-}
+// Grid {outputs / 64, ceil(rows / 64)} of 128 threads. Int8 weights have a scale
+// an output.
 
 #define DENSE_SETUP                                                                        \
+  constexpr bool Quantized = is_same_v<Weight, int8_t>;                                      \
   const uint row_origin = group.y * TS_TILE_ROWS;                                          \
   const uint column_origin = group.x * TS_TILE_COLUMNS;                                    \
   const uint inputs = params.inputs;                                                       \
@@ -60,30 +48,42 @@ inline void accumulate(thread Operation &operation, thread Tensor &a, device bfl
                   dextents<int, 2>{int(inputs), TS_TILE_ROWS},                             \
                   array<int, 2>{1, int(inputs)});                                          \
   constexpr auto descriptor =                                                              \
-      matmul2d_descriptor(TS_TILE_ROWS, TS_TILE_COLUMNS, 128, false, true, false,          \
+      matmul2d_descriptor(TS_TILE_ROWS, TS_TILE_COLUMNS, TS_DENSE_CHUNK, false, true, false, \
                           matmul2d_descriptor::mode::multiply_accumulate);                 \
   matmul2d<descriptor, execution_simdgroups<4>> operation;                                 \
-  auto a0 = a.template slice<128, TS_TILE_ROWS>(0, 0);                                     \
+  auto a0 = a.template slice<TS_DENSE_CHUNK, TS_TILE_ROWS>(0, 0);                          \
   auto w0 = tensor(weights, dextents<int, 2>{int(inputs), TS_TILE_COLUMNS},                \
                    array<int, 2>{1, int(inputs)});                                         \
-  auto b0 = w0.template slice<128, TS_TILE_COLUMNS>(0, 0);
+  auto b0 = w0.template slice<TS_DENSE_CHUNK, TS_TILE_COLUMNS>(0, 0);
 
-#define DENSE_SUMS(name)                                                                   \
+// name[i] = the weighted sums of a tile of outputs from `origin` on.
+#define DENSE_SUMS(name, origin)                                                           \
   auto name = operation.template get_destination_cooperative_tensor<decltype(a0),          \
                                                                     decltype(b0), float>(); \
-  _Pragma("unroll") for (ushort i = 0; i < name.get_capacity(); ++i) name[i] = 0.0f;
+  _Pragma("unroll") for (ushort i = 0; i < name.get_capacity(); ++i) name[i] = 0.0f;       \
+  {                                                                                        \
+    auto b = tensor(weights + ulong(origin) * inputs,                                      \
+                    dextents<int, 2>{int(inputs), TS_TILE_COLUMNS},                        \
+                    array<int, 2>{1, int(inputs)});                                        \
+    for (uint chunk = 0; chunk < inputs / TS_DENSE_CHUNK; ++chunk) {                       \
+      auto a_slice = a.template slice<TS_DENSE_CHUNK, TS_TILE_ROWS>(chunk * TS_DENSE_CHUNK, 0); \
+      auto b_slice =                                                                       \
+          b.template slice<TS_DENSE_CHUNK, TS_TILE_COLUMNS>(chunk * TS_DENSE_CHUNK, 0);    \
+      operation.run(a_slice, b_slice, name);                                               \
+      threadgroup_barrier(mem_flags::mem_none);                                            \
+    }                                                                                      \
+  }
 
 enum DenseKind { DensePlain, DenseSilu, DenseResidual };
 
-template <DenseKind Kind, typename Output>
-kernel void dense(device bfloat *input [[buffer(0)]], device bfloat *weights [[buffer(1)]],
+template <DenseKind Kind, typename Output, typename Weight>
+kernel void dense(device bfloat *input [[buffer(0)]], device Weight *weights [[buffer(1)]],
                   device const bfloat *bias [[buffer(2), function_constant(kBias)]],
-                  device Output *output [[buffer(3)]],
-                  constant LinearParams &params [[buffer(4)]],
+                  device Output *output [[buffer(3)]], device const float *scales [[buffer(4)]],
+                  constant LinearParams &params [[buffer(5)]],
                   uint2 group [[threadgroup_position_in_grid]]) {
   DENSE_SETUP
-  DENSE_SUMS(sums)
-  accumulate(operation, a, weights + ulong(column_origin) * inputs, inputs, sums);
+  DENSE_SUMS(sums, column_origin)
 #pragma unroll
   for (ushort i = 0; i < sums.get_capacity(); ++i) {
     if (!sums.is_valid_element(i)) continue;
@@ -92,6 +92,7 @@ kernel void dense(device bfloat *input [[buffer(0)]], device bfloat *weights [[b
     if (row >= params.rows) continue;
     const uint column = column_origin + index[0];
     float value = sums[i];
+    if (Quantized) value *= scales[column];
     if (kBias) value += float(bias[column]);
     device Output *out = output + ulong(row) * params.outputs + column;
     if (Kind == DenseSilu) value = silu(value);
@@ -100,34 +101,30 @@ kernel void dense(device bfloat *input [[buffer(0)]], device bfloat *weights [[b
   }
 }
 
-template [[host_name("dense_plain")]] kernel void dense<DensePlain, bfloat>(
-    device bfloat *, device bfloat *, device const bfloat *, device bfloat *,
-    constant LinearParams &, uint2);
-template [[host_name("dense_plain_f32")]] kernel void dense<DensePlain, float>(
-    device bfloat *, device bfloat *, device const bfloat *, device float *,
-    constant LinearParams &, uint2);
-template [[host_name("dense_silu")]] kernel void dense<DenseSilu, bfloat>(
-    device bfloat *, device bfloat *, device const bfloat *, device bfloat *,
-    constant LinearParams &, uint2);
-template [[host_name("dense_residual")]] kernel void dense<DenseResidual, float>(
-    device bfloat *, device bfloat *, device const bfloat *, device float *,
-    constant LinearParams &, uint2);
+#define DENSE(name, Kind, Output, Weight)                                                  \
+  template [[host_name(name)]] kernel void dense<Kind, Output, Weight>(                    \
+      device bfloat *, device Weight *, device const bfloat *, device Output *,            \
+      device const float *, constant LinearParams &, uint2);
+DENSE("dense_plain", DensePlain, bfloat, bfloat)
+DENSE("dense_plain_int8", DensePlain, bfloat, int8_t)
+DENSE("dense_plain_f32", DensePlain, float, bfloat)
+DENSE("dense_silu", DenseSilu, bfloat, bfloat)
+DENSE("dense_residual", DenseResidual, float, bfloat)
+DENSE("dense_residual_int8", DenseResidual, float, int8_t)
 
-// Two projections of the same rows multiplied element by element. The weights
-// and biases of the second follow all of the first's. SwiGLU: silu(first) *
+// Two projections of the same rows multiplied element by element. The weights,
+// scales and biases of the second follow all of the first's. SwiGLU: silu(first) *
 // second. GLU: first * sigmoid(second).
-template <bool Swish>
-kernel void dense_gated(device bfloat *input [[buffer(0)]], device bfloat *weights [[buffer(1)]],
+template <bool Swish, typename Weight>
+kernel void dense_gated(device bfloat *input [[buffer(0)]], device Weight *weights [[buffer(1)]],
                         device const bfloat *bias [[buffer(2)]],
                         device bfloat *output [[buffer(3)]],
-                        constant LinearParams &params [[buffer(4)]],
+                        device const float *scales [[buffer(4)]],
+                        constant LinearParams &params [[buffer(5)]],
                         uint2 group [[threadgroup_position_in_grid]]) {
   DENSE_SETUP
-  DENSE_SUMS(first)
-  DENSE_SUMS(second)
-  accumulate(operation, a, weights + ulong(column_origin) * inputs, inputs, first);
-  accumulate(operation, a, weights + ulong(params.outputs + column_origin) * inputs, inputs,
-             second);
+  DENSE_SUMS(first, column_origin)
+  DENSE_SUMS(second, params.outputs + column_origin)
 #pragma unroll
   for (ushort i = 0; i < first.get_capacity(); ++i) {
     if (!first.is_valid_element(i)) continue;
@@ -135,19 +132,26 @@ kernel void dense_gated(device bfloat *input [[buffer(0)]], device bfloat *weigh
     const uint row = row_origin + index[1];
     if (row >= params.rows) continue;
     const uint column = column_origin + index[0];
-    const float x = first[i] + float(bias[column]);
-    const float y = second[i] + float(bias[params.outputs + column]);
+    float x = first[i], y = second[i];
+    if (Quantized) {
+      x *= scales[column];
+      y *= scales[params.outputs + column];
+    }
+    x += float(bias[column]);
+    y += float(bias[params.outputs + column]);
     output[ulong(row) * params.outputs + column] =
         bfloat(Swish ? silu(x) * y : x / (1.0f + exp(-y)));
   }
 }
 
-template [[host_name("dense_swiglu")]] kernel void dense_gated<true>(
-    device bfloat *, device bfloat *, device const bfloat *, device bfloat *,
-    constant LinearParams &, uint2);
-template [[host_name("dense_glu")]] kernel void dense_gated<false>(
-    device bfloat *, device bfloat *, device const bfloat *, device bfloat *,
-    constant LinearParams &, uint2);
+#define DENSE_GATED(name, Swish, Weight)                                                   \
+  template [[host_name(name)]] kernel void dense_gated<Swish, Weight>(                     \
+      device bfloat *, device Weight *, device const bfloat *, device bfloat *,            \
+      device const float *, constant LinearParams &, uint2);
+DENSE_GATED("dense_swiglu", true, bfloat)
+DENSE_GATED("dense_swiglu_int8", true, int8_t)
+DENSE_GATED("dense_glu", false, bfloat)
+DENSE_GATED("dense_glu_int8", false, int8_t)
 
 // ---------------------------------------------------------------------------
 // Subsampler convolutions, 3 x 3 with stride 2 and padding 1, rows x columns x

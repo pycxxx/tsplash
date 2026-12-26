@@ -22,16 +22,18 @@ double now() {
       .count();
 }
 
+WeightFormat formatOf(const LoadOptions &options) {
+  return options.weights == LoadOptions::Weights::Bf16 ? WeightFormat::Bf16 : WeightFormat::Int8;
+}
+
 class Model final : public AsrModel {
 public:
   Model(const std::filesystem::path &directory, const LoadOptions &options)
       : config_(readConfig(directory / "config.json")),
         tokenizer_(directory / "tokenizer.json", config_.decoder.vocabulary),
         weights_(std::make_unique<Safetensors>(directory / "model.safetensors")),
-        encoder_(gpu_, config_, *weights_),
-        decoder_(gpu_, config_, *weights_,
-                 options.decoderWeights == LoadOptions::Weights::Bf16 ? WeightFormat::Bf16
-                                                                      : WeightFormat::Int8) {
+        encoder_(gpu_, config_, *weights_, formatOf(options)),
+        decoder_(gpu_, config_, *weights_, formatOf(options)) {
     if (!options.draft.empty())
       decoder_.setDraft(readDraftConfig(options.draft / "config.json", config_),
                         Safetensors(options.draft / "model.safetensors"), options.draftTokens);

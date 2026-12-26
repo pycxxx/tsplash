@@ -21,7 +21,7 @@ constexpr const char *kUsage = R"(usage: tsplash --model DIR [options] AUDIO...
   --clean              leave out fillers and repetitions (default: verbatim)
   --draft DIR          decode speculatively with this draft
   --draft-tokens N     tokens the draft proposes at a time
-  --weights FORMAT     decoder weights: int8 (default) or bf16
+  --weights FORMAT     int8 (default), or bf16 as in the checkpoint
   --batch N            audio chunks decoded together, 1 to 64 (default 8)
   --json               one JSON object a file, with tokens and timing
   --repeat N           transcribe N times and report each (with --json)
@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
         const std::string format = value();
         if (format != "int8" && format != "bf16")
           throw std::invalid_argument("--weights takes int8 or bf16");
-        load.decoderWeights =
+        load.weights =
             format == "int8" ? LoadOptions::Weights::Int8 : LoadOptions::Weights::Bf16;
       } else if (argument == "--batch") {
         options.batch = number(1, 64);

@@ -3,6 +3,7 @@
 // cross-attention keys and values.
 
 #include "cohere/config.hpp"
+#include "cohere/dense.hpp"
 #include "cohere/features.hpp"
 #include "core/gpu.hpp"
 #include "core/safetensors.hpp"
@@ -21,7 +22,8 @@ inline uint32_t encoderRows(uint32_t frames) {
 
 class Encoder {
 public:
-  Encoder(Gpu &gpu, const Config &config, const Safetensors &weights);
+  // `format` is of the layers' projections; the rest stays in BF16.
+  Encoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format);
   // Records one chunk's pass. The features must have been written to
   // `features` [frames][128]; keys and values go to the slices, by layer, head
   // and row.
@@ -29,21 +31,13 @@ public:
               Slice values);
 
 private:
-  struct Dense {
-    id<MTLBuffer> weight, bias;
-    uint32_t inputs, outputs;
-  };
   struct Layer {
     Dense gate1, down1, qkv, out, glu, pointwise, gate2, down2;
     id<MTLBuffer> norm1, normAttention, normConv, norm2, headNorms;
     id<MTLBuffer> depthwise, alpha, beta;
   };
-  Dense dense(const Safetensors &weights, std::initializer_list<std::string> names,
-              uint32_t inputs, uint32_t outputsEach, bool bias);
   id<MTLBuffer> copy(const Safetensors &weights, const std::string &name,
                      const std::vector<uint64_t> &shape);
-  void linear(Recorder &recorder, const char *kernel, const Dense &dense, Slice input,
-              Slice output, uint32_t rows, float scale = 1.0F);
   void norm(Recorder &recorder, id<MTLBuffer> weight, uint32_t rows);
   void feedForward(Recorder &recorder, const Dense &gate, const Dense &down, id<MTLBuffer> weight,
                    uint32_t rows);

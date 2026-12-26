@@ -5,9 +5,11 @@
 //
 // 1. Transcripts against those the checkpoint ships in tests/samples.json:
 //    Transformers in FP32, 28 FLEURS clips in both styles. Prints every
-//    difference; fails with fewer identical ones than --min-exact (54 of 56) or
-//    a character error rate above --max-cer (0.05).
-// 2. Audio longer than 35 s against Transformers (tests/data/long.json).
+//    difference; fails with fewer identical ones than --min-exact (BF16: 54 of
+//    56, int8: 52) or a character error rate above --max-cer (0.05, 0.4: an abbreviation
+//    spelled out, which int8 may do, is 0.1).
+// 2. Audio longer than 35 s against Transformers (tests/data/long.json):
+//    identical in BF16, up to 2% of the characters different in int8.
 // 3. The same tokens at every batch size and, with a draft, speculatively.
 
 #include "asr_model.hpp"
@@ -20,6 +22,7 @@
 #include <cstring>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 using namespace tsplash;
@@ -98,18 +101,19 @@ int run(int argc, char **argv) {
   const std::filesystem::path model = argv[1];
   LoadOptions load;
   std::filesystem::path draft;
-  size_t minExact = 54;
-  double maxCer = 0.05;
+  std::optional<size_t> minExact;
+  std::optional<double> maxCer;
   for (int i = 2; i < argc; i += 2) {
     const std::string key = argv[i], value = argv[i + 1];
     if (key == "--weights")
-      load.decoderWeights =
+      load.weights =
           value == "bf16" ? LoadOptions::Weights::Bf16 : LoadOptions::Weights::Int8;
     else if (key == "--draft") draft = value;
     else if (key == "--min-exact") minExact = std::stoul(value);
     else if (key == "--max-cer") maxCer = std::stod(value);
     else throw std::runtime_error("unknown option " + key);
   }
+  const bool int8 = load.weights != LoadOptions::Weights::Bf16;
   int failures = 0;
   const auto check = [&](bool passed, const std::string &what) {
     std::printf("%s %s\n", passed ? "ok  " : "FAIL", what.c_str());
@@ -151,7 +155,7 @@ int run(int argc, char **argv) {
                 "%zu/%zu transcripts identical to Transformers, character error rate %.3f%% "
                 "(%zu/%zu)",
                 exact, results.size(), cer, errors, characters);
-  check(exact >= minExact && cer <= maxCer, line);
+  check(exact >= minExact.value_or(int8 ? 52 : 54) && cer <= maxCer.value_or(int8 ? 0.4 : 0.05), line);
 
   const int layers =
       [readJson(model / "config.json")[@"decoder_config"][@"num_hidden_layers"] intValue];
@@ -171,12 +175,15 @@ int run(int argc, char **argv) {
     if (const size_t at = want.find("约十五英里"); layers == 4 && language == "zh" && at != want.npos)
       tied.replace(at, std::strlen("约十五英里"), "约15英里");
     const bool same = got[0].text == want, tie = !same && got[0].text == tied;
+    const std::u32string a = points(@(want.c_str())), b = points(@(got[0].text.c_str()));
+    const size_t wrong = same ? 0 : distance(a, b);
+    const bool close = int8 && wrong * 50 <= a.size();
     std::snprintf(line, sizeof line, "%.1f s of audio, language %s: %s", double(audio.size()) / 16000,
                   language.empty() ? "detected" : language.c_str(),
                   same  ? "identical to Transformers"
                   : tie ? "identical to Transformers but for its known tie"
-                        : "differs");
-    check(same || tie, line);
+                        : (std::to_string(wrong) + " character edits").c_str());
+    check(same || tie || close, line);
     if (!same && !tie)
       std::printf("       want %s\n       got  %s\n", want.c_str(), got[0].text.c_str());
   }
