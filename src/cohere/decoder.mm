@@ -1,0 +1,348 @@
+#include "cohere/decoder.hpp"
+
+#include "cohere/encoder.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <stdexcept>
+
+namespace tsplash::cohere {
+namespace {
+
+constexpr uint32_t kPromptRows = 8;    // the longest prompt
+constexpr uint32_t kStepsPerBuffer = 16;
+constexpr uint32_t kDraftStepsPerBuffer = 4;
+constexpr uint32_t kDefaultProposals = 7; // with the last token, one tile of 8 rows
+constexpr uint32_t kMaxDispatches = kStepsPerBuffer * 9 * 16; // of a command buffer
+
+MTLSize lanes() { return MTLSizeMake(TS_LANES, 1, 1); }
+MTLSize splitLanes() { return MTLSizeMake(TS_SPLITS * TS_LANES, 1, 1); }
+
+} // namespace
+
+Decoder::Layer Decoder::loadLayer(const Safetensors &weights, const std::string &p,
+                                  uint32_t cache) {
+  const auto &d = config_.decoder;
+  const uint64_t W = d.width, kv = uint64_t(d.kvHeads) * d.headDim;
+  const auto floats = [&](const std::string &name, std::vector<uint64_t> shape) {
+    return weights.get(p + name + ".weight", shape).floats();
+  };
+  const auto project = [&](std::vector<std::vector<float>> matrices, uint32_t inputs,
+                           const std::vector<float> &norm = {}) {
+    return makeProjection(gpu_, matrices, inputs, format_, norm, d.eps);
+  };
+  const auto norms = [&](std::initializer_list<const char *> names) {
+    std::vector<uint16_t> all;
+    for (const char *name : names)
+      for (float value : floats(name, {d.headDim})) all.push_back(bf16FromFloat(value));
+    return gpu_.buffer(all.data(), all.size() * 2);
+  };
+  Layer layer;
+  layer.cache = cache;
+  layer.selfQkv = project({floats("self_attention.q_proj", {W, W}),
+                           floats("self_attention.k_proj", {kv, W}),
+                           floats("self_attention.v_proj", {kv, W})},
+                          d.width, floats("self_norm", {W}));
+  layer.selfOut = project({floats("self_attention.o_proj", {W, W})}, d.width);
+  layer.crossQuery = project({floats("cross_attention.q_proj", {W, W})}, d.width,
+                             floats("cross_norm", {W}));
+  layer.crossOut = project({floats("cross_attention.o_proj", {W, W})}, d.width);
+  layer.gate = project({floats("ffn.gate_proj", {d.inner, W}), floats("ffn.up_proj", {d.inner, W})},
+                       d.width, floats("ffn_norm", {W}));
+  layer.down = project({floats("ffn.down_proj", {W, d.inner})}, d.inner);
+  layer.selfNorms = norms({"self_attention.q_norm", "self_attention.k_norm"});
+  layer.crossNorm = norms({"cross_attention.q_norm"});
+  return layer;
+}
+
+Decoder::Decoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format)
+    : gpu_(gpu), config_(config), format_(format) {
+  const auto &d = config.decoder;
+  const std::string root = "transf_decoder._decoder.";
+  for (uint32_t l = 0; l < d.layers; ++l)
+    layers_.push_back(loadLayer(weights, root + "layers." + std::to_string(l) + ".", l));
+  const TensorView &table =
+      weights.get(root + "embedding.token_embedding.weight", {d.vocabulary, d.width});
+  embedding_ = gpu.buffer(table.bytes.data(), table.bytes.size());
+  const std::vector<float> head[] = {table.floats()};
+  head_ = makeProjection(gpu, head, d.width, format);
+  norm_ = gpu.buffer(weights.get(root + "final_norm.weight", {d.width}).bytes.data(), d.width * 2);
+
+  rope_ = gpu.buffer(uint64_t(kCachePositions) * d.headDim / 2 * 8);
+  auto *angles = static_cast<float *>(rope_.contents);
+  for (uint32_t t = 0; t < kCachePositions; ++t)
+    for (uint32_t i = 0; i < d.headDim / 2; ++i) {
+      const float frequency = float(1.0 / std::pow(d.ropeTheta, double(2 * i) / d.headDim));
+      *angles++ = std::cos(float(t) * frequency);
+      *angles++ = std::sin(float(t) * frequency);
+    }
+}
+
+void Decoder::setDraft(const DraftConfig &config, const Safetensors &weights,
+                       uint32_t proposals) {
+  const auto &d = config_.decoder;
+  const auto copy = [&](const std::string &name, std::vector<uint64_t> shape) {
+    const TensorView &view = weights.get(name, shape);
+    if (view.dtype != "BF16") throw std::runtime_error("the draft's " + name + " is not BF16");
+    return gpu_.buffer(view.bytes.data(), view.bytes.size());
+  };
+  Draft draft;
+  draft.config = config;
+  draft.proposals = std::min(proposals ? proposals : kDefaultProposals, config.proposals);
+  for (uint32_t j = 0; j < config.targetLayers.size(); ++j)
+    draft.layers.push_back(
+        loadLayer(weights, "layers." + std::to_string(j) + ".", config.targetLayers[j]));
+  const std::vector<float> context[] = {
+      weights.get("context_proj.weight", {d.width, 2 * d.width}).floats()};
+  draft.context = makeProjection(gpu_, context, 2 * d.width, format_);
+  const std::vector<float> gate[] = {
+      weights.get("selector.gate_proj.weight", {config.rank, d.width}).floats()};
+  draft.gate = makeProjection(gpu_, gate, d.width, format_);
+  draft.slots = copy("slot_embed", {config.proposals, d.width});
+  draft.norm = copy("final_norm.weight", {d.width});
+  draft.previous = copy("selector.prev_embed", {d.vocabulary, config.rank});
+  draft.next = copy("selector.next_embed", {d.vocabulary, config.rank});
+  draft_ = std::move(draft);
+  streams_ = 0; // the work buffers' sizes depend on the draft
+}
+
+void Decoder::reserve(uint32_t streams) {
+  if (streams <= streams_) return;
+  streams_ = streams;
+  const auto &d = config_.decoder;
+  const uint64_t self = uint64_t(d.layers) * d.kvHeads * kCachePositions * d.headDim * 4;
+  const uint64_t cross = uint64_t(d.layers) * d.heads * kEncoderCapacity * d.headDim * 2;
+  selfKeys_ = gpu_.buffer(self * streams);
+  selfValues_ = gpu_.buffer(self * streams);
+  crossKeys_ = gpu_.buffer(cross * streams);
+  crossValues_ = gpu_.buffer(cross * streams);
+  const uint32_t proposals = draft_ ? draft_->proposals : 0;
+  // Whole tiles of 8 rows, for the projections.
+  const uint64_t rows = (uint64_t(streams) * std::max(kPromptRows, 1 + proposals) + 7) / 8 * 8;
+  x_ = gpu_.buffer(rows * d.width * 4);
+  qkv_ = gpu_.buffer(rows * (d.heads + 2 * d.kvHeads) * d.headDim * 4);
+  mixed_ = gpu_.buffer(rows * d.width * 4);
+  inner_ = gpu_.buffer(rows * d.inner * 4);
+  hidden_ = gpu_.buffer(rows * d.width * 4);
+  candidates_ = gpu_.buffer(rows * d.vocabulary / argmaxColumns(head_) * 8);
+  table_ = gpu_.buffer(rows * sizeof(DecoderRow));
+  tokens_ = gpu_.buffer(rows * 4);
+  hiddenRows_ = gpu_.buffer(uint64_t(streams) * 4);
+  outputs_ = gpu_.buffer(uint64_t(streams) * kMaxPositions * 4);
+  ended_ = gpu_.buffer(uint64_t(streams) * 4);
+  counts_ = gpu_.buffer(uint64_t(streams) * sizeof(StreamCounts));
+  dispatches_ = gpu_.buffer(uint64_t(2) * kMaxDispatches * 12);
+  if (draft_) {
+    draftTable_ = gpu_.buffer(rows * sizeof(DecoderRow));
+    context_ = gpu_.buffer(rows * d.width * 3 * 4);
+    draftHidden_ = gpu_.buffer(rows * d.width * 4);
+    logits_ = gpu_.buffer(rows * d.vocabulary * 4);
+    gates_ = gpu_.buffer(rows * draft_->config.rank * 4);
+    top_ = gpu_.buffer(rows * draft_->config.candidates * 8);
+  }
+}
+
+Slice Decoder::crossKeys(uint32_t stream) const {
+  return {crossKeys_, crossKeys_.length / streams_ * stream};
+}
+Slice Decoder::crossValues(uint32_t stream) const {
+  return {crossValues_, crossValues_.length / streams_ * stream};
+}
+
+void Decoder::recordLayers(Recorder &r, const std::vector<Layer> &layers, uint32_t rows,
+                           uint32_t run, id<MTLBuffer> table) {
+  const bool shared = run > 1;
+  const uint32_t tile = shared ? TS_ATTENTION_ROWS : 1;
+  const uint32_t groups = rows / run * ((run + tile - 1) / tile);
+  const std::string suffix = shared ? "_4" : "_1";
+  const auto &d = config_.decoder;
+  const uint32_t selfLayer = d.kvHeads * kCachePositions * d.headDim;
+  const uint32_t crossLayer = d.heads * kEncoderCapacity * d.headDim;
+  for (const Layer &layer : layers) {
+    const DecoderAttentionParams self{rows,
+                                      d.heads,
+                                      d.kvHeads,
+                                      d.headDim,
+                                      kCachePositions,
+                                      selfLayer * d.layers,
+                                      selfLayer * layer.cache,
+                                      run,
+                                      d.eps};
+    recordMatvec(r, gpu_, layer.selfQkv, Matvec::Store, x_, qkv_, rows);
+    r.dispatch(gpu_.pipeline("self_prepare"),
+               {qkv_, layer.selfNorms, rope_, selfKeys_, selfValues_, table}, self, 6,
+               {MTLSizeMake(d.heads + 2 * d.kvHeads, rows, 1), lanes()});
+    r.dispatch(gpu_.pipeline("self_attention" + suffix), {qkv_, selfKeys_, selfValues_, mixed_, table},
+               self, 5, {MTLSizeMake(d.heads, groups, 1), splitLanes()});
+    recordMatvec(r, gpu_, layer.selfOut, Matvec::Residual, mixed_, x_, rows);
+
+    const DecoderAttentionParams cross{rows,
+                                       d.heads,
+                                       d.heads,
+                                       d.headDim,
+                                       kEncoderCapacity,
+                                       crossLayer * d.layers,
+                                       crossLayer * layer.cache,
+                                       run,
+                                       d.eps};
+    recordMatvec(r, gpu_, layer.crossQuery, Matvec::Store, x_, qkv_, rows);
+    r.dispatch(gpu_.pipeline("cross_attention" + suffix),
+               {qkv_, crossKeys_, crossValues_, mixed_, table, {}, layer.crossNorm}, cross, 5,
+               {MTLSizeMake(d.heads, groups, 1), splitLanes()});
+    recordMatvec(r, gpu_, layer.crossOut, Matvec::Residual, mixed_, x_, rows);
+
+    recordMatvec(r, gpu_, layer.gate, Matvec::Swiglu, x_, inner_, rows);
+    recordMatvec(r, gpu_, layer.down, Matvec::Residual, inner_, x_, rows);
+  }
+}
+
+void Decoder::recordNorm(Recorder &r, id<MTLBuffer> weight, Slice from, id<MTLBuffer> to,
+                         uint32_t rows) {
+  r.dispatch(gpu_.pipeline("final_norm"), {from, weight, to},
+             NormParams{rows, config_.decoder.width, config_.decoder.eps}, 3,
+             {MTLSizeMake(rows, 1, 1), lanes()});
+}
+
+void Decoder::recordTarget(Recorder &r, uint32_t rows, uint32_t run, uint32_t outputs,
+                           id<MTLBuffer> table, id<MTLBuffer> tokens) {
+  const auto &d = config_.decoder;
+  r.dispatch(gpu_.pipeline("embed"), {embedding_, tokens, x_}, d.width / 4, 3,
+             {MTLSizeMake(d.width / 128, rows, 1), lanes()});
+  recordLayers(r, layers_, rows, run, table);
+  recordNorm(r, norm_, {x_, uint64_t(rows - outputs) * d.width * 4}, hidden_, outputs);
+  recordMatvec(r, gpu_, head_, Matvec::Argmax, hidden_, candidates_, outputs);
+}
+
+void Decoder::recordDraft(Recorder &r, uint32_t slots) {
+  const auto &d = config_.decoder;
+  const Draft &draft = *draft_;
+  const uint32_t rows = slots * draft.proposals;
+  const DraftParams params{slots,        draft.proposals,         d.width,
+                           d.vocabulary, draft.config.candidates, draft.config.rank,
+                           d.eps};
+  // After the input's last whole tile of rows.
+  const Slice projected{context_, uint64_t((slots + 7) / 8 * 8) * 2 * d.width * 4};
+  r.dispatch(gpu_.pipeline("draft_context"), {hidden_, hiddenRows_, embedding_, tokens_, context_},
+             params, 5, {MTLSizeMake(d.width / 128, slots, 1), lanes()});
+  recordMatvec(r, gpu_, draft.context, Matvec::Store, context_, projected, slots);
+  r.dispatch(gpu_.pipeline("draft_rows"), {projected, draft.slots, x_, table_, draftTable_},
+             params, 5, {MTLSizeMake(d.width / 128, rows, 1), lanes()});
+  recordLayers(r, draft.layers, rows, draft.proposals, draftTable_);
+  recordNorm(r, draft.norm, x_, draftHidden_, rows);
+  recordMatvec(r, gpu_, head_, Matvec::Store, draftHidden_, logits_, rows);
+  recordMatvec(r, gpu_, draft.gate, Matvec::Store, draftHidden_, gates_, rows, true);
+  r.dispatch(gpu_.pipeline("top_candidates"), {logits_, top_}, params, 2,
+             {MTLSizeMake(rows, 1, 1), MTLSizeMake(512, 1, 1)});
+  r.dispatch(gpu_.pipeline("propose"), {top_, gates_, draft.previous, draft.next, tokens_}, params,
+             5, {MTLSizeMake(slots, 1, 1), lanes()});
+}
+
+void Decoder::recordCommit(Recorder &r, uint32_t slots, uint32_t checked, uint32_t dispatches) {
+  r.dispatch(gpu_.pipeline("commit"),
+             {candidates_, table_, tokens_, outputs_, ended_, dispatches_, {}, hiddenRows_, counts_},
+             CommitParams{slots, config_.decoder.vocabulary / argmaxColumns(head_),
+                          draft_ ? draft_->proposals : 0,
+                          checked, config_.eos, kMaxPositions, kMaxPositions, dispatches},
+             6, {MTLSizeMake(1, 1, 1), lanes()});
+}
+
+double Decoder::greedy(std::span<const uint32_t> prompt, std::vector<Stream> &streams) {
+  const uint32_t count = uint32_t(streams.size()), length = uint32_t(prompt.size());
+  if (count == 0) return 0;
+  if (count > streams_ || length > kPromptRows) throw std::logic_error("decoder is too small");
+  const uint32_t proposals = draft_ ? draft_->proposals : 0, width = 1 + proposals;
+  std::memset(ended_.contents, 0, count * 4);
+  std::memset(counts_.contents, 0, count * sizeof(StreamCounts));
+  const auto *ended = static_cast<const uint32_t *>(ended_.contents);
+  auto *table = static_cast<DecoderRow *>(table_.contents);
+  auto *tokens = static_cast<uint32_t *>(tokens_.contents);
+  auto *hiddenRows = static_cast<uint32_t *>(hiddenRows_.contents);
+
+  // The prompt, position by position, so that its last rows are the streams'
+  // last tokens. The table starts at that position, for the first commit.
+  id<MTLBuffer> promptTable = gpu_.buffer(uint64_t(count) * length * sizeof(DecoderRow));
+  id<MTLBuffer> promptTokens = gpu_.buffer(uint64_t(count) * length * 4);
+  for (uint32_t s = 0; s < count; ++s) {
+    for (uint32_t p = 0; p < length; ++p) {
+      static_cast<DecoderRow *>(promptTable.contents)[p * count + s] = {
+          s, p, streams[s].encoderRows, 0};
+      static_cast<uint32_t *>(promptTokens.contents)[p * count + s] = prompt[p];
+    }
+    for (uint32_t k = 0; k < width; ++k)
+      table[s * width + k] = {s, length - 1, streams[s].encoderRows, 0};
+  }
+
+  const uint32_t layers = uint32_t(layers_.size() + (draft_ ? draft_->layers.size() : 0));
+  const uint32_t perStep = layers * 9 + (draft_ ? 12 : 4);
+  std::deque<id<MTLCommandBuffer>> flights;
+  uint32_t live = count, recorded = 0, half = 0;
+  double first = 0, last = 0;
+  const auto submit = [&](bool prefill) {
+    @autoreleasepool {
+      id<MTLCommandBuffer> commands = gpu_.commands();
+      {
+        Recorder r(commands);
+        if (prefill) {
+          recordTarget(r, count * length, 1, count, promptTable, promptTokens);
+          recordCommit(r, count, 0, 0);
+        }
+        // The two halves serve the command buffers in flight in turn, and the
+        // last stream's end empties both. A pass fills one position at least.
+        r.indirect({dispatches_, uint64_t(half) * kMaxDispatches * 12});
+        half ^= 1;
+        const uint32_t steps = std::min(draft_ ? kDraftStepsPerBuffer : kStepsPerBuffer,
+                                        kMaxPositions - length - recorded);
+        for (uint32_t i = 0; i < steps; ++i) {
+          if (draft_) recordDraft(r, live);
+          recordTarget(r, live * width, width, live * width, table_, tokens_);
+          recordCommit(r, live, proposals, 2 * kMaxDispatches);
+        }
+        if (r.entries() != perStep * steps) throw std::logic_error("dispatch count");
+        recorded += steps;
+      }
+      [commands commit];
+      flights.push_back(commands);
+    }
+  };
+  submit(true);
+  while (!flights.empty()) {
+    // One stream's command buffers overlap, to keep the GPU busy; with
+    // several, ended streams are dropped between buffers instead.
+    if (count == 1 && flights.size() < 2 && recorded + length < kMaxPositions) submit(false);
+    id<MTLCommandBuffer> commands = flights.front();
+    flights.pop_front();
+    await(commands);
+    if (first == 0) first = commands.GPUStartTime;
+    last = commands.GPUEndTime;
+    if (count == 1) {
+      if (ended[0]) break;
+      continue;
+    }
+    uint32_t kept = 0;
+    for (uint32_t slot = 0; slot < live; ++slot) {
+      if (ended[table[slot * width].stream]) continue;
+      std::copy_n(table + slot * width, width, table + kept * width);
+      tokens[kept * width] = tokens[slot * width];
+      hiddenRows[kept++] = hiddenRows[slot];
+    }
+    live = kept;
+    if (live) submit(false);
+  }
+  for (id<MTLCommandBuffer> commands : flights) await(commands); // it was emptied
+  for (uint32_t s = 0; s < count; ++s) {
+    const uint32_t *stream =
+        static_cast<const uint32_t *>(outputs_.contents) + uint64_t(s) * kMaxPositions;
+    uint32_t end = ended[s];
+    if (stream[end] != config_.eos) {
+      streams[s].truncated = true;
+      ++end;
+    }
+    streams[s].tokens.assign(stream + length, stream + end);
+    streams[s].counts = static_cast<const StreamCounts *>(counts_.contents)[s];
+  }
+  return (last - first) * 1e3;
+}
+
+} // namespace tsplash::cohere
