@@ -295,7 +295,7 @@ kernel void embed(device const bfloat4 *table [[buffer(0)]],
 }
 
 // ---------------------------------------------------------------------------
-// Self-attention's queries, keys and values [q heads | k heads | v heads] of
+// Self-attention's queries (if any), keys and values [q heads | k heads | v heads] of
 // 128: normalise and rotate queries in place, normalise and rotate keys into
 // the cache, copy values to the cache. Grid {heads + 2 kv_heads, rows}, a SIMD
 // group each. A lane owns the pairs (i, i + 64), i = lane and lane + 32.
@@ -454,13 +454,14 @@ kernel void self_attention(device const float4 *qkv [[buffer(0)]],
   threadgroup AttentionParts<M> parts;
   const uint width = (params.heads + 2 * params.kv_heads) * 32;
   const uint2 at = attention_rows<M>(group.y, params);
+  const uint end = (at.x / params.run + 1) * params.run - 1; // the run's last row
   float4 query[M];
   uint counts[M];
 #pragma unroll
   for (ushort r = 0; r < M; ++r) {
     const uint row = at.x + min(uint(r), at.y - 1);
     query[r] = qkv[ulong(row) * width + group.x * 32 + lane];
-    counts[r] = rows[row].position + 1;
+    counts[r] = rows[params.whole_run ? end : row].position + 1;
   }
   const uint kv = group.x * params.kv_heads / params.heads;
   const ulong cache =
@@ -534,8 +535,7 @@ kernel void commit(device const Candidate *candidates [[buffer(0)]],
                    device uint *ended [[buffer(4)]],            // [stream]
                    device packed_uint3 *dispatches [[buffer(5)]],
                    constant CommitParams &params [[buffer(6)]],
-                   device uint *hidden_rows [[buffer(7)]],      // [slot]
-                   device StreamCounts *counts [[buffer(8)]],    // [stream]
+                   device StreamCounts *counts [[buffer(7)]],    // [stream]
                    uint lane [[thread_index_in_simdgroup]]) {
   const uint width = 1 + params.proposals;
   uint live = 0;
@@ -560,10 +560,7 @@ kernel void commit(device const Candidate *candidates [[buffer(0)]],
       }
       if (!agrees) {
         simdgroup_barrier(mem_flags::mem_device);
-        if (lane == 0) {
-          token[0] = best;
-          hidden_rows[slot] = at;
-        }
+        if (lane == 0) token[0] = best;
         for (uint k = lane; k < width; k += 32) row[k].position = position + k;
         ++live;
         break;
@@ -597,39 +594,75 @@ kernel void final_norm(device const float4 *input [[buffer(0)]],
 }
 
 // ---------------------------------------------------------------------------
-// The draft (cohere-transcribe-2.0-dflash, docs/draft-format.md). Its layers
-// run on the decoder kernels above: they read the target's cache, and keep
-// their own keys and values in the rows the target's next pass overwrites.
+// The draft (cohere-transcribe-2.0-dflash, docs/draft-format.md): DFlash 2 and
+// cross-attention. A slot's block is its last token's row and one row for each
+// proposal. The draft's layers run on the decoder kernels above, with keys and
+// values of their own: those of the tokens so far come from the target's
+// layers' outputs, and the block's lie in the rows after them.
 
-// A slot's context: the target's last hidden state, then its last token's
-// embedding. Grid {width / 4 / 32, slots}.
-kernel void draft_context(device const float4 *hidden [[buffer(0)]],
-                          device const uint *hidden_rows [[buffer(1)]],
-                          device const bfloat4 *embedding [[buffer(2)]],
-                          device const uint *tokens [[buffer(3)]],
-                          device float4 *output [[buffer(4)]],
-                          constant DraftParams &params [[buffer(5)]],
-                          uint2 at [[thread_position_in_grid]]) {
-  const uint quads = params.width / 4;
-  device float4 *out = output + ulong(at.y) * 2 * quads;
-  const uint token = tokens[at.y * (1 + params.proposals)];
-  out[at.x] = hidden[ulong(hidden_rows[at.y]) * quads + at.x];
-  out[quads + at.x] = float4(embedding[ulong(token) * quads + at.x]);
-}
-
-// Grid {width / 4 / 32, slots * proposals}.
-kernel void draft_rows(device const float4 *context [[buffer(0)]],
-                       device const bfloat4 *embedding [[buffer(1)]], // [proposal]
-                       device float4 *output [[buffer(2)]],
-                       device const DecoderRow *target [[buffer(3)]],
-                       device DecoderRow *rows [[buffer(4)]],
-                       constant DraftParams &params [[buffer(5)]],
+// Grid {width / 4 / 32, slots * (1 + proposals)}.
+kernel void draft_rows(device const bfloat4 *embedding [[buffer(0)]],
+                       device const bfloat4 *mask [[buffer(1)]], // a proposal's row
+                       device const uint *tokens [[buffer(2)]],
+                       device float4 *output [[buffer(3)]],
+                       constant DraftParams &params [[buffer(4)]],
                        uint2 at [[thread_position_in_grid]]) {
   const uint quads = params.width / 4;
-  const uint slot = at.y / params.proposals, proposal = at.y % params.proposals;
-  output[ulong(at.y) * quads + at.x] = context[ulong(slot) * quads + at.x] +
-                                       float4(embedding[ulong(proposal) * quads + at.x]);
-  if (at.x == 0) rows[at.y] = target[slot * (1 + params.proposals) + proposal];
+  const bool last = at.y % (1 + params.proposals) == 0;
+  output[ulong(at.y) * quads + at.x] =
+      float4(last ? embedding[ulong(tokens[at.y]) * quads + at.x] : mask[at.x]);
+}
+
+// The two-tap convolution around a sublayer: a row and the one before it, each
+// times a weight per channel plus one per 16 channels that depends on the row.
+// `base` is [stage][tap][width], `dynamic` [row][stage][tap][width / 16].
+inline float4 convolve(float4 here, float4 before, uint row, uint quad,
+                       device const bfloat4 *base, device const float *dynamic,
+                       constant DraftConvParams &params) {
+  const uint quads = params.width / 4, groups = params.width / TS_CONV_GROUP;
+  device const bfloat4 *fixed = base + params.stage * 2 * quads + quad;
+  device const float *moving = dynamic + (ulong(row) * 4 + params.stage * 2) * groups +
+                               quad / (TS_CONV_GROUP / 4);
+  return here * (float4(fixed[0]) + moving[0]) + before * (float4(fixed[quads]) + moving[groups]);
+}
+
+// Normalises a sublayer's input rows and convolves them. Grid {rows}, a SIMD group each.
+kernel void draft_conv_in(device const float4 *input [[buffer(0)]],
+                          device const bfloat4 *norm [[buffer(1)]],
+                          device const bfloat4 *base [[buffer(2)]],
+                          device const float *dynamic [[buffer(3)]],
+                          device float4 *output [[buffer(4)]],
+                          constant DraftConvParams &params [[buffer(5)]],
+                          uint row [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_simdgroup]]) {
+  const uint quads = params.width / 4;
+  const bool first = row % params.run == 0;
+  device const float4 *here = input + ulong(row) * quads;
+  device const float4 *before = first ? here : here - quads;
+  float2 squares = 0.0f;
+  for (uint i = lane; i < quads; i += 32)
+    squares += float2(dot(here[i], here[i]), dot(before[i], before[i]));
+  float2 inverse = rsqrt(simd_sum(squares) / float(params.width) + params.eps);
+  if (first) inverse.y = 0.0f;
+  for (uint i = lane; i < quads; i += 32) {
+    const float4 weight = float4(norm[i]);
+    output[ulong(row) * quads + i] = convolve(here[i] * inverse.x * weight,
+                                              before[i] * inverse.y * weight, row, i, base,
+                                              dynamic, params);
+  }
+}
+
+// Convolves a sublayer's output rows and adds them to the residual. Grid {width / 4 / 32, rows}.
+kernel void draft_conv_out(device const float4 *input [[buffer(0)]],
+                           device const bfloat4 *base [[buffer(1)]],
+                           device const float *dynamic [[buffer(2)]],
+                           device float4 *output [[buffer(3)]],
+                           constant DraftConvParams &params [[buffer(4)]],
+                           uint2 at [[thread_position_in_grid]]) {
+  const uint quads = params.width / 4;
+  const ulong here = ulong(at.y) * quads + at.x;
+  const float4 before = at.y % params.run == 0 ? float4(0.0f) : input[here - quads];
+  output[here] += convolve(input[here], before, at.y, at.x, base, dynamic, params);
 }
 
 // The highest logits of a row in descending order. The n highest lie in the n
@@ -690,7 +723,7 @@ kernel void top_candidates(device const float *logits [[buffer(0)]],
 // Walks a slot's proposals in order: a candidate's score is its logit plus how
 // well it follows the token before. Grid {slots}, a lane a candidate.
 kernel void propose(device const Candidate *candidates [[buffer(0)]],
-                    device const float4 *gates [[buffer(1)]],   // [slot][proposal][rank]
+                    device const float4 *gates [[buffer(1)]],   // [slot][1 + proposals][rank]
                     device const bfloat4 *previous [[buffer(2)]], // [token][rank]
                     device const bfloat4 *next [[buffer(3)]],     // [token][rank]
                     device uint *tokens [[buffer(4)]],            // [slot][1 + proposals]
@@ -701,7 +734,7 @@ kernel void propose(device const Candidate *candidates [[buffer(0)]],
   device uint *out = tokens + slot * (1 + params.proposals);
   uint token = out[0];
   for (uint s = 0; s < params.proposals; ++s) {
-    const uint row = slot * params.proposals + s;
+    const uint row = slot * (1 + params.proposals) + 1 + s;
     float score = -INFINITY;
     uint mine = 0;
     if (lane < params.candidates) {

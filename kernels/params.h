@@ -89,6 +89,7 @@ struct DecoderAttentionParams {
   uint32_t stream_stride;  // elements between the caches of two streams
   uint32_t layer_offset;   // elements to this layer's cache within a stream's
   uint32_t run;            // consecutive rows of one stream, at consecutive positions
+  uint32_t whole_run;      // a row sees all rows of its run, not only those before it
   float eps;
 };
 
@@ -104,9 +105,21 @@ struct CommitParams {
   uint32_t dispatches; // indirect dispatches to stop once every stream has ended
 };
 
+// Channels that share a coefficient of the draft's convolution.
+#define TS_CONV_GROUP 16u
+
+// The draft's convolution around a sublayer, over rows that are a slot's block.
+struct DraftConvParams {
+  uint32_t rows;
+  uint32_t run;   // rows of a block; its first has none before it
+  uint32_t width;
+  uint32_t stage; // 0 before the sublayer, 1 after it
+  float eps;
+};
+
 struct DraftParams {
   uint32_t slots;
-  uint32_t proposals;
+  uint32_t proposals; // a slot's block has one row more, the last token's
   uint32_t width;
   uint32_t vocabulary;
   uint32_t candidates; // the selector's, per proposal: at most 16

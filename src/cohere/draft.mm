@@ -1,5 +1,7 @@
 #include "cohere/draft.hpp"
 
+#include "params.h"
+
 #import <Foundation/Foundation.h>
 
 #include <cmath>
@@ -25,7 +27,8 @@ DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &tar
       return [from[key] doubleValue];
     };
     if (![root[@"model_type"] isEqual:@"cohere_asr_v2_dflash"]) fail("unknown model_type");
-    if (number(root, @"format_version") != 1) fail("unknown format_version");
+    if (number(root, @"format_version") != 2)
+      fail("its format_version is not 2, the one this tsplash reads");
     const auto &d = target.decoder;
     if (number(root[@"target"], @"num_hidden_layers") != d.layers)
       fail("was trained for another model");
@@ -43,12 +46,22 @@ DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &tar
     same(@"vocab_size", d.vocabulary);
     same(@"eos_token_id", target.eos);
     DraftConfig config;
-    NSArray *layers = root[@"target_layers"];
-    if (![layers isKindOfClass:[NSArray class]] || layers.count == 0) fail("no target_layers");
-    for (NSNumber *layer in layers) {
-      if (layer.unsignedIntValue >= d.layers) fail("target_layers is out of range");
-      config.targetLayers.push_back(layer.unsignedIntValue);
-    }
+    const auto layers = [&](NSString *key) {
+      NSArray *list = root[key];
+      if (![list isKindOfClass:[NSArray class]] || list.count == 0)
+        fail("no " + std::string(key.UTF8String));
+      std::vector<uint32_t> result;
+      for (NSNumber *layer in list) {
+        if (![layer isKindOfClass:[NSNumber class]] || layer.unsignedIntValue >= d.layers)
+          fail(std::string(key.UTF8String) + " is out of range");
+        result.push_back(layer.unsignedIntValue);
+      }
+      return result;
+    };
+    config.targetLayers = layers(@"target_layers");
+    config.contextLayers = layers(@"context_layers");
+    if (number(root[@"conv"], @"taps") != 2 || number(root[@"conv"], @"group") != TS_CONV_GROUP)
+      fail("conv must have 2 taps and groups of 16");
     config.proposals = uint32_t(number(root, @"num_proposals"));
     config.candidates = uint32_t(number(root[@"selector"], @"top_k"));
     config.rank = uint32_t(number(root[@"selector"], @"rank"));

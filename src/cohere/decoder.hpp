@@ -43,24 +43,45 @@ private:
   struct Layer {
     Projection selfQkv, selfOut, crossQuery, crossOut, gate, down;
     id<MTLBuffer> selfNorms, crossNorm;
-    uint32_t cache; // the target layer whose keys and values it reads
+    uint32_t cache; // the layer of the self-attention cache that it keeps
+  };
+  // DFlash 2's convolution around a sublayer.
+  struct Conv {
+    id<MTLBuffer> norm, base;
+    Projection dynamic;
+  };
+  struct DraftLayer {
+    Layer layer;
+    uint32_t cross;     // the target layer whose cross-attention cache it reads
+    Projection context; // the keys and values of the tokens so far
+    Conv self, crossed, ffn;
   };
   struct Draft {
     DraftConfig config;
     uint32_t proposals;
-    std::vector<Layer> layers;
-    Projection context, gate;
-    id<MTLBuffer> slots, norm, previous, next;
+    std::vector<DraftLayer> layers;
+    std::vector<Projection> fuse; // one for each context layer's outputs
+    Projection gate;
+    id<MTLBuffer> mask, norm, previous, next;
   };
-  Layer loadLayer(const Safetensors &weights, const std::string &prefix, uint32_t cache);
-  void recordLayers(Recorder &recorder, const std::vector<Layer> &layers, uint32_t rows,
-                    uint32_t run, id<MTLBuffer> table);
+  // Without `norms`, the projections take rows that are normalised already.
+  Layer loadLayer(const Safetensors &weights, const std::string &prefix, uint32_t cache,
+                  bool norms);
+  uint32_t cacheLayers() const;
+  void recordSelfAttention(Recorder &recorder, const Layer &layer, id<MTLBuffer> input,
+                           uint32_t rows, uint32_t run, id<MTLBuffer> table, bool wholeRun,
+                           bool overlap = false);
+  void recordCrossAttention(Recorder &recorder, const Layer &layer, uint32_t cache,
+                            id<MTLBuffer> input, uint32_t rows, uint32_t run,
+                            id<MTLBuffer> table);
   void recordNorm(Recorder &recorder, id<MTLBuffer> weight, Slice from, id<MTLBuffer> to,
                   uint32_t rows);
   // One pass of the target over rows of tokens, and the tokens that follow the
   // last `outputs` of them. Each `run` rows are one stream's, in order.
   void recordTarget(Recorder &recorder, uint32_t rows, uint32_t run, uint32_t outputs,
                     id<MTLBuffer> table, id<MTLBuffer> tokens);
+  // Adds the rows a pass of the target has just run to the draft's context.
+  void recordContext(Recorder &recorder, uint32_t rows, id<MTLBuffer> table);
   void recordDraft(Recorder &recorder, uint32_t slots);
   void recordCommit(Recorder &recorder, uint32_t slots, uint32_t checked, uint32_t dispatches);
 
@@ -75,8 +96,8 @@ private:
   id<MTLBuffer> selfKeys_, selfValues_, crossKeys_, crossValues_;
   // Work buffers: rows of a pass, then state by slot or stream.
   id<MTLBuffer> x_, qkv_, mixed_, inner_, hidden_, candidates_;
-  id<MTLBuffer> table_, tokens_, hiddenRows_, outputs_, ended_, counts_, dispatches_;
-  id<MTLBuffer> draftTable_, context_, draftHidden_, logits_, gates_, top_;
+  id<MTLBuffer> table_, tokens_, outputs_, ended_, counts_, dispatches_;
+  id<MTLBuffer> fused_, convolved_, dynamic_, draftHidden_, logits_, gates_, top_;
 };
 
 } // namespace tsplash::cohere
