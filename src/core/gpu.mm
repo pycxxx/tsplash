@@ -13,8 +13,8 @@ Gpu::Gpu() {
   if (!device_) throw std::runtime_error("no Metal device");
   if (![device_ supportsFamily:MTLGPUFamilyMetal4])
     throw std::runtime_error("tsplash needs a GPU of the Metal 4 family");
-  accelerators_ = [device_ supportsFamily:MTLGPUFamilyApple10] &&
-                  !std::getenv("TSPLASH_NO_ACCELERATORS");
+  accelerators_ =
+      [device_ supportsFamily:MTLGPUFamilyApple10] && !std::getenv("TSPLASH_NO_ACCELERATORS");
   queue_ = [device_ newCommandQueueWithMaxCommandBufferCount:256];
   // Compiled once and then cached by macOS.
   MTLCompileOptions *options = [MTLCompileOptions new];
@@ -36,8 +36,8 @@ Gpu::Gpu() {
 }
 
 id<MTLBuffer> Gpu::buffer(uint64_t bytes) {
-  id<MTLBuffer> buffer =
-      [device_ newBufferWithLength:std::max<uint64_t>(bytes, 16) options:MTLResourceStorageModeShared];
+  id<MTLBuffer> buffer = [device_ newBufferWithLength:std::max<uint64_t>(bytes, 16)
+                                              options:MTLResourceStorageModeShared];
   if (!buffer)
     throw std::runtime_error("cannot allocate " + std::to_string(bytes) + " bytes of GPU memory");
   allocated_ += bytes;
@@ -50,8 +50,8 @@ id<MTLBuffer> Gpu::buffer(const void *data, uint64_t bytes) {
   return result;
 }
 
-id<MTLComputePipelineState>
-Gpu::pipeline(const std::string &name, std::initializer_list<std::pair<int, int>> constants) {
+id<MTLComputePipelineState> Gpu::pipeline(const std::string &name,
+                                          std::initializer_list<std::pair<int, int>> constants) {
   std::string key = name;
   for (const auto &[index, value] : constants)
     key += "/" + std::to_string(index) + "=" + std::to_string(value);

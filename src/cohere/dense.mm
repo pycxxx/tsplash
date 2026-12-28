@@ -101,13 +101,12 @@ void recordDense(Recorder &recorder, Gpu &gpu, const std::string &kernel, const 
                  Slice input, Slice output, uint32_t rows, float scale) {
   const bool gated = kernel == "dense_swiglu" || kernel == "dense_glu";
   const uint32_t outputs = gated ? dense.outputs / 2 : dense.outputs;
-  recorder.dispatch(gpu.pipeline(kernel + (dense.scales ? "_int8" : ""),
-                                 {{0, dense.bias != nil}}),
-                    {input, dense.weight, dense.bias, output, dense.scales},
-                    LinearParams{rows, dense.inputs, outputs, scale}, 5,
-                    {MTLSizeMake(outputs / TS_TILE_COLUMNS,
-                                 (rows + TS_TILE_ROWS - 1) / TS_TILE_ROWS, 1),
-                     MTLSizeMake(128, 1, 1)});
+  recorder.dispatch(
+      gpu.pipeline(kernel + (dense.scales ? "_int8" : ""), {{0, dense.bias != nil}}),
+      {input, dense.weight, dense.bias, output, dense.scales},
+      LinearParams{rows, dense.inputs, outputs, scale}, 5,
+      {MTLSizeMake(outputs / TS_TILE_COLUMNS, (rows + TS_TILE_ROWS - 1) / TS_TILE_ROWS, 1),
+       MTLSizeMake(128, 1, 1)});
 }
 
 } // namespace tsplash::cohere

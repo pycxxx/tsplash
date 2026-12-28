@@ -89,11 +89,11 @@ struct DecoderAttentionParams {
   uint32_t heads;
   uint32_t kv_heads;
   uint32_t head_dim;
-  uint32_t capacity;       // positions (self) or encoder rows (cross) a head's cache holds
-  uint32_t stream_stride;  // elements between the caches of two streams
-  uint32_t layer_offset;   // elements to this layer's cache within a stream's
-  uint32_t run;            // consecutive rows of one stream, at consecutive positions
-  uint32_t whole_run;      // a row sees all rows of its run, not only those before it
+  uint32_t capacity;      // positions (self) or encoder rows (cross) a head's cache holds
+  uint32_t stream_stride; // elements between the caches of two streams
+  uint32_t layer_offset;  // elements to this layer's cache within a stream's
+  uint32_t run;           // consecutive rows of one stream, at consecutive positions
+  uint32_t whole_run;     // a row sees all rows of its run, not only those before it
   float eps;
 };
 
@@ -104,7 +104,7 @@ struct CommitParams {
   uint32_t proposals; // drafted tokens per slot; 0 for plain greedy decoding
   uint32_t checked;   // of those, how many this pass verified: 0 after the prompt
   uint32_t eos;
-  uint32_t limit;     // positions a stream may fill
+  uint32_t limit; // positions a stream may fill
   uint32_t output_stride;
   uint32_t dispatches; // indirect dispatches to stop once every stream has ended
 };
@@ -115,7 +115,7 @@ struct CommitParams {
 // The draft's convolution around a sublayer, over rows that are a slot's block.
 struct DraftConvParams {
   uint32_t rows;
-  uint32_t run;   // rows of a block; its first has none before it
+  uint32_t run; // rows of a block; its first has none before it
   uint32_t width;
   uint32_t stage; // 0 before the sublayer, 1 after it
   float eps;

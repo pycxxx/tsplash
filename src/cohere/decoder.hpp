@@ -72,8 +72,7 @@ private:
                            uint32_t rows, uint32_t run, id<MTLBuffer> table, bool wholeRun,
                            bool overlap = false);
   void recordCrossAttention(Recorder &recorder, const Layer &layer, uint32_t cache,
-                            id<MTLBuffer> input, uint32_t rows, uint32_t run,
-                            id<MTLBuffer> table);
+                            id<MTLBuffer> input, uint32_t rows, uint32_t run, id<MTLBuffer> table);
   void recordNorm(Recorder &recorder, id<MTLBuffer> weight, Slice from, id<MTLBuffer> to,
                   uint32_t rows);
   // One pass of the target over rows of tokens, and the tokens that follow the

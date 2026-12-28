@@ -52,8 +52,9 @@ struct Energy {
     return create(subscription, channels, nullptr);
   }
   void start() {
-    auto copy = symbol<CFMutableDictionaryRef (*)(CFStringRef, CFStringRef, uint64_t, uint64_t,
-                                                  uint64_t)>("IOReportCopyChannelsInGroup");
+    auto copy =
+        symbol<CFMutableDictionaryRef (*)(CFStringRef, CFStringRef, uint64_t, uint64_t, uint64_t)>(
+            "IOReportCopyChannelsInGroup");
     auto merge = symbol<void (*)(CFMutableDictionaryRef, CFDictionaryRef, CFTypeRef)>(
         "IOReportMergeChannels");
     auto subscribe = symbol<CFTypeRef (*)(void *, CFMutableDictionaryRef, CFMutableDictionaryRef *,
@@ -72,7 +73,8 @@ struct Energy {
     static auto integer =
         symbol<int64_t (*)(CFDictionaryRef, int)>("IOReportSimpleGetIntegerValue");
     static auto states = symbol<int (*)(CFDictionaryRef)>("IOReportStateGetCount");
-    static auto state = symbol<CFStringRef (*)(CFDictionaryRef, int)>("IOReportStateGetNameForIndex");
+    static auto state =
+        symbol<CFStringRef (*)(CFDictionaryRef, int)>("IOReportStateGetNameForIndex");
     static auto residency = symbol<int64_t (*)(CFDictionaryRef, int)>("IOReportStateGetResidency");
     @autoreleasepool {
       CFDictionaryRef now = sample();
@@ -107,8 +109,8 @@ struct Energy {
         const Point &first = points[0];
         watts = std::max(watts, (joules - first.joules) / (point.seconds - first.seconds));
         if (residencies > first.residencies)
-          percent = std::max(percent,
-                             100 * (active - first.active) / (residencies - first.residencies));
+          percent =
+              std::max(percent, 100 * (active - first.active) / (residencies - first.residencies));
       }
       points.push_back(point);
     }

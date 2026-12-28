@@ -49,8 +49,9 @@ Projection makeProjection(Gpu &gpu, std::span<const std::vector<float>> matrices
         scales[(block * (inputs / G) + g) * L + lane] = scale;
         for (uint32_t k = 0; k < G; ++k)
           codes[place(g * G + k)] =
-              scale > 0 ? int8_t(std::clamp(std::nearbyint(row[g * G + k] / scale), -127.0F, 127.0F))
-                        : int8_t(0);
+              scale > 0
+                  ? int8_t(std::clamp(std::nearbyint(row[g * G + k] / scale), -127.0F, 127.0F))
+                  : int8_t(0);
       }
     }
   return p;
@@ -72,23 +73,21 @@ void recordMatvec(Recorder &recorder, Gpu &gpu, const Projection &projection, Ma
     return;
   }
   const uint32_t tile = rows > 4 ? 8 : rows > 2 ? 4 : rows;
-  const uint32_t outputs =
-      kind == Matvec::Swiglu ? projection.outputs / 2 : projection.outputs;
+  const uint32_t outputs = kind == Matvec::Swiglu ? projection.outputs / 2 : projection.outputs;
   const bool argmax = kind == Matvec::Argmax;
   const uint32_t factors = kind == Matvec::Swiglu ? 2 : 1;
   recorder.threadgroupMemory(argmax ? TS_BLOCKS_PER_GROUP * tile * 8
                                     : TS_SPLITS * factors * tile * TS_LANES * 4);
   const uint32_t columns = argmax ? TS_LANES * TS_BLOCKS_PER_GROUP : TS_LANES;
-  recorder.dispatch(
-      gpu.pipeline(std::string(argmax ? "matvec_argmax_" : "matvec_") +
-                       (projection.format == WeightFormat::Int8 ? "int8_" : "bf16_") +
-                       std::to_string(tile),
-                   {{1, projection.normalize}, {2, int(kind)}}),
-      {input, projection.codes, projection.scales, output},
-      MatvecParams{rows, projection.inputs, outputs, projection.eps}, 4,
-      {MTLSizeMake(outputs / columns, (rows + tile - 1) / tile, 1),
-       MTLSizeMake(TS_LANES * (argmax ? TS_BLOCKS_PER_GROUP : TS_SPLITS), 1, 1)},
-      overlap);
+  recorder.dispatch(gpu.pipeline(std::string(argmax ? "matvec_argmax_" : "matvec_") +
+                                     (projection.format == WeightFormat::Int8 ? "int8_" : "bf16_") +
+                                     std::to_string(tile),
+                                 {{1, projection.normalize}, {2, int(kind)}}),
+                    {input, projection.codes, projection.scales, output},
+                    MatvecParams{rows, projection.inputs, outputs, projection.eps}, 4,
+                    {MTLSizeMake(outputs / columns, (rows + tile - 1) / tile, 1),
+                     MTLSizeMake(TS_LANES * (argmax ? TS_BLOCKS_PER_GROUP : TS_SPLITS), 1, 1)},
+                    overlap);
 }
 
 } // namespace tsplash::cohere

@@ -43,8 +43,8 @@ struct Tables {
       const double low = edges[m], centre = edges[m + 1], high = edges[m + 2];
       for (uint32_t k = 0; k < kBins; ++k) {
         const double f = double(k) * kSampleRate / kFft;
-        const double w = std::max(0.0, std::min((f - low) / (centre - low),
-                                                (high - f) / (high - centre)));
+        const double w =
+            std::max(0.0, std::min((f - low) / (centre - low), (high - f) / (high - centre)));
         if (w <= 0.0) continue;
         if (filters[m].weights.empty()) filters[m].first = k;
         filters[m].weights.push_back(float(w * 2.0 / (high - low)));

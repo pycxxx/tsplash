@@ -17,8 +17,7 @@ DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &tar
       throw std::runtime_error("draft " + file.string() + ": " + what);
     };
     const auto number = [&](NSDictionary *from, NSString *key) -> double {
-      if (![from isKindOfClass:[NSDictionary class]] ||
-          ![from[key] isKindOfClass:[NSNumber class]])
+      if (![from isKindOfClass:[NSDictionary class]] || ![from[key] isKindOfClass:[NSNumber class]])
         fail(std::string(key.UTF8String) + " is missing");
       return [from[key] doubleValue];
     };

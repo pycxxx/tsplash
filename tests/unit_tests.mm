@@ -47,8 +47,8 @@ void testFunctions(NSDictionary *reference) {
     NSArray *want = reference[@"normal"][count];
     const auto got = torchNormal(size_t(count.intValue), uint32_t(count.intValue));
     for (size_t i = 0; i < want.count; ++i)
-      worst = std::max(worst, std::fabs([want[i] doubleValue] -
-                                        double(got[got.size() - want.count + i])));
+      worst = std::max(worst,
+                       std::fabs([want[i] doubleValue] - double(got[got.size() - want.count + i])));
   }
   check(worst < 2e-6, "torch.randn, off by " + std::to_string(worst));
 
@@ -150,10 +150,9 @@ void testProjections() {
         std::vector<float> weights[1] = {std::vector<float>(O * I)}, norm(I);
         for (float &w : weights[0]) w = floatFromBf16(bf16FromFloat(0.1F * normal(random)));
         for (float &w : norm) w = 1 + 0.1F * normal(random);
-        const Projection p =
-            makeProjection(gpu, weights, I, format,
-                           normalize ? std::span<const float>(norm) : std::span<const float>(),
-                           1e-9F);
+        const Projection p = makeProjection(
+            gpu, weights, I, format,
+            normalize ? std::span<const float>(norm) : std::span<const float>(), 1e-9F);
         id<MTLBuffer> input = gpu.buffer(kPadded * I * 4);
         auto *x = static_cast<float *>(input.contents);
         for (uint32_t i = 0; i < kPadded * I; ++i) x[i] = normal(random);
@@ -181,7 +180,8 @@ void testProjections() {
           std::vector<double> y(O);
           for (uint32_t n = 0; n < O; ++n)
             for (uint32_t k = 0; k < I; ++k)
-              y[n] += double(weights[0][n * I + k]) * (normalize ? norm[k] : 1) * x[r * I + k] * scale;
+              y[n] +=
+                  double(weights[0][n * I + k]) * (normalize ? norm[k] : 1) * x[r * I + k] * scale;
           if (kind == Matvec::Argmax) {
             float best = -INFINITY;
             uint32_t token = 0;
@@ -249,7 +249,8 @@ void testDense(const std::filesystem::path &directory) {
   for (uint32_t i = 0; i < kPadded * I; ++i) x[i] = bf16FromFloat(normal(random));
   const auto silu = [](double v) { return v / (1 + std::exp(-v)); };
   for (WeightFormat format : {WeightFormat::Bf16, WeightFormat::Int8})
-    for (const std::string kernel : {"dense_plain", "dense_residual", "dense_swiglu", "dense_glu"}) {
+    for (const std::string kernel :
+         {"dense_plain", "dense_residual", "dense_swiglu", "dense_glu"}) {
       const Dense dense = makeDense(gpu, weights, {"a", "b"}, I, O, true, format);
       const bool gated = kernel == "dense_swiglu" || kernel == "dense_glu";
       const bool wide = kernel == "dense_residual";
@@ -258,8 +259,10 @@ void testDense(const std::filesystem::path &directory) {
       auto *floats = static_cast<float *>(output.contents);
       auto *halves = static_cast<uint16_t *>(output.contents);
       for (uint32_t i = 0; i < kPadded * outputs; ++i)
-        if (wide) floats[i] = 1;
-        else halves[i] = bf16FromFloat(1);
+        if (wide)
+          floats[i] = 1;
+        else
+          halves[i] = bf16FromFloat(1);
       id<MTLCommandBuffer> commands = gpu.commands();
       {
         Recorder recorder(commands);
@@ -348,8 +351,9 @@ void testAlignment() {
       for (int b = a + shortest; b < frames; ++b)
         for (int c = b; c < frames; ++c)
           for (int d = c + shortest; d < frames; ++d) {
-            const double sum = value(starts, a, anchors[0].first) + value(ends, b, anchors[0].second) +
-                               value(starts, c, anchors[1].first) + value(ends, d, anchors[1].second);
+            const double sum =
+                value(starts, a, anchors[0].first) + value(ends, b, anchors[0].second) +
+                value(starts, c, anchors[1].first) + value(ends, d, anchors[1].second);
             if (sum > best) {
               best = sum;
               placed = {{a, b}, {c, d}};
@@ -360,7 +364,8 @@ void testAlignment() {
   check(labels, "label alignment finds the best path");
   check(boundaries, "word boundaries are placed best");
   check(placeBoundaries(std::vector<double>(4), std::vector<double>(4),
-                        std::vector<std::pair<int, int>>{{0, 2}, {2, 4}}, 48, 0.05, 6).empty(),
+                        std::vector<std::pair<int, int>>{{0, 2}, {2, 4}}, 48, 0.05, 6)
+            .empty(),
         "no boundaries where the words do not fit");
 }
 
@@ -375,8 +380,8 @@ int main(int argc, char **argv) {
       return 1;
     }
     testFunctions([NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]);
-    const auto directory = std::filesystem::temp_directory_path() /
-                           ("tsplash-test-" + std::to_string(getpid()));
+    const auto directory =
+        std::filesystem::temp_directory_path() / ("tsplash-test-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
     testFiles(directory);
     testDense(directory);

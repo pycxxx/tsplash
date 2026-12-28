@@ -84,8 +84,7 @@ Config readConfig(const std::filesystem::path &file) {
     require(dec, @"mlp_bias", @NO);
     require(dec, @"encoder_hidden_size", enc[@"hidden_size"]);
     if (c.decoder.headDim != 128 || c.decoder.width != c.decoder.heads * 128 ||
-        c.decoder.heads % c.decoder.kvHeads || c.decoder.inner % 128 ||
-        c.decoder.vocabulary % 128)
+        c.decoder.heads % c.decoder.kvHeads || c.decoder.inner % 128 || c.decoder.vocabulary % 128)
       throw std::runtime_error("config.json: unsupported decoder dimensions");
 
     if (NSDictionary *heads = root[@"alignment_head_config"]) {

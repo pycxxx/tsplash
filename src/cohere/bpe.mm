@@ -38,8 +38,8 @@ Bpe::Bpe(const std::filesystem::path &file) {
 std::vector<uint32_t> Bpe::encode(const std::string &text) const {
   std::vector<uint32_t> tokens;
   for (size_t at = 0; at < text.size();) {
-    const size_t bytes = std::min(characterBytes(static_cast<unsigned char>(text[at])),
-                                  text.size() - at);
+    const size_t bytes =
+        std::min(characterBytes(static_cast<unsigned char>(text[at])), text.size() - at);
     if (const auto found = ids_.find(text.substr(at, bytes)); found != ids_.end())
       tokens.push_back(found->second);
     else

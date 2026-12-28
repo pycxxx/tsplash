@@ -115,8 +115,7 @@ private:
       for (const auto &[from, to] : splitAudio(recordings[i]))
         // Less than one spectrogram hop holds nothing to transcribe.
         if (to - from >= kHop)
-          chunks.push_back(
-              {i, double(from) / kSampleRate, recordings[i].subspan(from, to - from)});
+          chunks.push_back({i, double(from) / kSampleRate, recordings[i].subspan(from, to - from)});
     return chunks;
   }
 

@@ -20,8 +20,7 @@ id<MTLBuffer> Encoder::copy(const Safetensors &weights, const std::string &name,
   return gpu_.buffer(view.bytes.data(), view.bytes.size());
 }
 
-Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights,
-                 WeightFormat format)
+Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format)
     : gpu_(gpu), config_(config),
       // Where matmul2d leaves its results is known from Apple10 on.
       lanes_(gpu.accelerators()) {
@@ -59,16 +58,16 @@ Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights,
       return makeDense(gpu, weights, names, inputs, outputsEach, bias, format);
     };
     Layer layer;
-    layer.gate1 = project({p + "feed_forward1.gate_proj", p + "feed_forward1.up_proj"},
-                        e.width, e.inner, true);
+    layer.gate1 = project({p + "feed_forward1.gate_proj", p + "feed_forward1.up_proj"}, e.width,
+                          e.inner, true);
     layer.down1 = project({p + "feed_forward1.down_proj"}, e.inner, e.width, true);
     layer.qkv = project({attention + "linear_q", attention + "linear_k", attention + "linear_v"},
-                      e.width, e.width, false);
+                        e.width, e.width, false);
     layer.out = project({attention + "linear_out"}, e.width, e.width, true);
     layer.glu = project({conv + "pointwise_conv1"}, e.width, 2 * e.width, true);
     layer.pointwise = project({conv + "pointwise_conv2"}, e.width, e.width, true);
-    layer.gate2 = project({p + "feed_forward2.gate_proj", p + "feed_forward2.up_proj"},
-                        e.width, e.inner, true);
+    layer.gate2 = project({p + "feed_forward2.gate_proj", p + "feed_forward2.up_proj"}, e.width,
+                          e.inner, true);
     layer.down2 = project({p + "feed_forward2.down_proj"}, e.inner, e.width, true);
     layer.norm1 = copy(weights, p + "norm_feed_forward1.weight", {e.width});
     layer.normAttention = copy(weights, p + "norm_self_att.weight", {e.width});
@@ -86,8 +85,7 @@ Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights,
     const auto *from = reinterpret_cast<const uint16_t *>(kernel.bytes.data());
     auto *to = static_cast<uint16_t *>(layer.depthwise.contents);
     for (uint32_t c = 0; c < e.width; ++c)
-      for (uint32_t i = 0; i < e.convKernel; ++i)
-        to[i * e.width + c] = from[c * e.convKernel + i];
+      for (uint32_t i = 0; i < e.convKernel; ++i) to[i * e.width + c] = from[c * e.convKernel + i];
     // y = ((sum + bias) - mean) / sqrt(var + 1e-5) * weight + offset
     const auto bias = weights.get(conv + "depthwise_conv.bias", {e.width}).floats();
     const auto scale = weights.get(conv + "batch_norm.weight", {e.width}).floats();
@@ -178,15 +176,14 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
     r.dispatch(gpu_.pipeline("head_norm_rope"), {qkv_, layer.headNorms, rope_},
                HeadNormParams{rows, H, D, 3 * E, e.eps}, 3,
                {MTLSizeMake(2 * H, rows, 1), threads(32)});
-    const DenseAttentionParams attention{rows, 1.0F / std::sqrt(float(D)), D, D, D, D,
-                                         3 * E, 3 * E, 3 * E, E};
+    const DenseAttentionParams attention{
+        rows, 1.0F / std::sqrt(float(D)), D, D, D, D, 3 * E, 3 * E, 3 * E, E};
     const uint32_t tile = lanes_ ? SPLASH_DENSE_ATTENTION_LANE_ROWS : SPLASH_DENSE_ATTENTION_ROWS;
-    r.dispatch(gpu_.pipeline((lanes_ ? "dense_attention_lanes_" : "dense_attention_") +
-                             std::to_string(D)),
-               {qkv_, {qkv_, E * 2}, {qkv_, E * 4}, mixed_}, attention, 4,
-               {MTLSizeMake(tiles(rows, tile), H, 1),
-                threads(lanes_ ? SPLASH_DENSE_ATTENTION_LANE_THREADS
-                               : SPLASH_DENSE_ATTENTION_THREADS)});
+    r.dispatch(
+        gpu_.pipeline((lanes_ ? "dense_attention_lanes_" : "dense_attention_") + std::to_string(D)),
+        {qkv_, {qkv_, E * 2}, {qkv_, E * 4}, mixed_}, attention, 4,
+        {MTLSizeMake(tiles(rows, tile), H, 1),
+         threads(lanes_ ? SPLASH_DENSE_ATTENTION_LANE_THREADS : SPLASH_DENSE_ATTENTION_THREADS)});
     recordDense(r, gpu_, "dense_residual", layer.out, mixed_, x_, rows);
 
     norm(r, layer.normConv, rows);
@@ -210,7 +207,9 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
   for (uint32_t l = 0; l < d.layers; ++l) {
     recordDense(r, gpu_, "dense_plain", crossKeyValue_[l], projected_, cross_, rows);
     r.dispatch(gpu_.pipeline("cross_store"),
-               {cross_, crossKeyNorm_[l], {keys.buffer, keys.offset + l * stride},
+               {cross_,
+                crossKeyNorm_[l],
+                {keys.buffer, keys.offset + l * stride},
                 {values.buffer, values.offset + l * stride}},
                CrossStoreParams{rows, d.heads, d.headDim, kEncoderCapacity, d.eps}, 4,
                {MTLSizeMake(d.heads, rows, 1), threads(32)});

@@ -11,7 +11,7 @@
 namespace tsplash::cohere {
 namespace {
 
-constexpr uint32_t kPromptRows = 8;    // the longest prompt
+constexpr uint32_t kPromptRows = 8; // the longest prompt
 constexpr uint32_t kStepsPerBuffer = 16;
 constexpr uint32_t kDraftStepsPerBuffer = 4;
 constexpr uint32_t kDefaultProposals = 15; // with the last token, two tiles of 8 rows
@@ -22,8 +22,8 @@ MTLSize splitLanes() { return MTLSizeMake(TS_SPLITS * TS_LANES, 1, 1); }
 
 } // namespace
 
-Decoder::Layer Decoder::loadLayer(const Safetensors &weights, const std::string &p,
-                                  uint32_t cache, bool norms) {
+Decoder::Layer Decoder::loadLayer(const Safetensors &weights, const std::string &p, uint32_t cache,
+                                  bool norms) {
   const auto &d = config_.decoder;
   const uint64_t W = d.width, kv = uint64_t(d.kvHeads) * d.headDim;
   const auto floats = [&](const std::string &name, std::vector<uint64_t> shape) {
@@ -42,10 +42,10 @@ Decoder::Layer Decoder::loadLayer(const Safetensors &weights, const std::string 
   };
   Layer layer;
   layer.cache = cache;
-  layer.selfQkv = project({floats("self_attention.q_proj", {W, W}),
-                           floats("self_attention.k_proj", {kv, W}),
-                           floats("self_attention.v_proj", {kv, W})},
-                          d.width, "self_norm");
+  layer.selfQkv =
+      project({floats("self_attention.q_proj", {W, W}), floats("self_attention.k_proj", {kv, W}),
+               floats("self_attention.v_proj", {kv, W})},
+              d.width, "self_norm");
   layer.selfOut = project({floats("self_attention.o_proj", {W, W})}, d.width);
   layer.crossQuery = project({floats("cross_attention.q_proj", {W, W})}, d.width, "cross_norm");
   layer.crossOut = project({floats("cross_attention.o_proj", {W, W})}, d.width);
@@ -80,8 +80,7 @@ Decoder::Decoder(Gpu &gpu, const Config &config, const Safetensors &weights, Wei
     }
 }
 
-void Decoder::setDraft(const DraftConfig &config, const Safetensors &weights,
-                       uint32_t proposals) {
+void Decoder::setDraft(const DraftConfig &config, const Safetensors &weights, uint32_t proposals) {
   const auto &d = config_.decoder;
   const auto copy = [&](const std::string &name, std::vector<uint64_t> shape) {
     const TensorView &view = weights.get(name, shape);
@@ -211,16 +210,9 @@ void Decoder::recordCrossAttention(Recorder &r, const Layer &layer, uint32_t cac
   const uint32_t tile = run > 1 ? TS_ATTENTION_ROWS : 1;
   const uint32_t groups = rows / run * ((run + tile - 1) / tile);
   const uint32_t each = d.heads * kEncoderCapacity * d.headDim;
-  const DecoderAttentionParams params{rows,
-                                      d.heads,
-                                      d.heads,
-                                      d.headDim,
-                                      kEncoderCapacity,
-                                      each * d.layers,
-                                      each * cache,
-                                      run,
-                                      false,
-                                      d.eps};
+  const DecoderAttentionParams params{
+      rows,         d.heads, d.heads, d.headDim, kEncoderCapacity, each * d.layers,
+      each * cache, run,     false,   d.eps};
   recordMatvec(r, gpu_, layer.crossQuery, Matvec::Store, input, qkv_, rows);
   r.dispatch(gpu_.pipeline(run > 1 ? "cross_attention_4" : "cross_attention_1"),
              {qkv_, crossKeys_, crossValues_, mixed_, table, {}, layer.crossNorm}, params, 5,
@@ -328,8 +320,8 @@ void Decoder::recordCommit(Recorder &r, uint32_t slots, uint32_t checked, uint32
   r.dispatch(gpu_.pipeline("commit"),
              {candidates_, table_, tokens_, outputs_, ended_, dispatches_, {}, counts_},
              CommitParams{slots, config_.decoder.vocabulary / argmaxColumns(head_),
-                          draft_ ? draft_->proposals : 0,
-                          checked, config_.eos, kMaxPositions, kMaxPositions, dispatches},
+                          draft_ ? draft_->proposals : 0, checked, config_.eos, kMaxPositions,
+                          kMaxPositions, dispatches},
              6, {MTLSizeMake(1, 1, 1), lanes()});
 }
 
@@ -350,8 +342,8 @@ double Decoder::greedy(std::span<const uint32_t> prompt, std::vector<Stream> &st
   id<MTLBuffer> promptTokens = gpu_.buffer(uint64_t(count) * length * 4);
   for (uint32_t s = 0; s < count; ++s) {
     for (uint32_t p = 0; p < length; ++p) {
-      static_cast<DecoderRow *>(promptTable.contents)[p * count + s] = {
-          s, p, streams[s].encoderRows, 0};
+      static_cast<DecoderRow *>(promptTable.contents)[p * count + s] = {s, p,
+                                                                        streams[s].encoderRows, 0};
       static_cast<uint32_t *>(promptTokens.contents)[p * count + s] = prompt[p];
     }
     for (uint32_t k = 0; k < width; ++k)

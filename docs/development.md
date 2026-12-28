@@ -45,6 +45,9 @@ Transformers, short and long, equal tokens at every batch size and with a draft,
 and the draft's context and pass against its `parity.safetensors`.
 `tests/make_reference.py` regenerates `tests/data`.
 
+Before a commit, `make format` formats the sources by `.clang-format`, and `make lint` checks them. Files copied from
+Splash keep its format.
+
 ## Layout
 
 | Path | Contents |

@@ -64,8 +64,8 @@ struct Clip {
 using Tokens = std::vector<std::vector<uint32_t>>;
 
 // Every clip in both styles, verbatim first.
-std::vector<Transcript> transcribe(AsrModel &engine, const std::vector<Clip> &clips,
-                                   uint32_t batch, Timing &sum, bool timestamps = false) {
+std::vector<Transcript> transcribe(AsrModel &engine, const std::vector<Clip> &clips, uint32_t batch,
+                                   Timing &sum, bool timestamps = false) {
   std::vector<Transcript> all;
   for (bool clean : {false, true})
     for (size_t at = 0, end; at < clips.size(); at = end) { // clips of a language together
@@ -73,10 +73,12 @@ std::vector<Transcript> transcribe(AsrModel &engine, const std::vector<Clip> &cl
       for (end = at; end < clips.size() && clips[end].language == clips[at].language; ++end)
         group.push_back(clips[end].audio);
       Timing timing;
-      auto results = engine.transcribe(
-          group,
-          {.language = clips[at].language, .clean = clean, .batch = batch, .timestamps = timestamps},
-          &timing);
+      auto results = engine.transcribe(group,
+                                       {.language = clips[at].language,
+                                        .clean = clean,
+                                        .batch = batch,
+                                        .timestamps = timestamps},
+                                       &timing);
       std::move(results.begin(), results.end(), std::back_inserter(all));
       sum.passes += timing.passes;
       sum.draftedTokens += timing.draftedTokens;
@@ -93,7 +95,8 @@ Tokens tokensOf(const std::vector<Transcript> &transcripts) {
 
 NSDictionary *readJson(const std::filesystem::path &file) {
   NSData *data = [NSData dataWithContentsOfFile:@(file.c_str())];
-  NSDictionary *root = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+  NSDictionary *root =
+      data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
   if (!root) throw std::runtime_error("cannot read " + file.string());
   return root;
 }
@@ -112,12 +115,15 @@ int run(int argc, char **argv) {
   for (int i = 2; i < argc; i += 2) {
     const std::string key = argv[i], value = argv[i + 1];
     if (key == "--weights")
-      load.weights =
-          value == "bf16" ? LoadOptions::Weights::Bf16 : LoadOptions::Weights::Int8;
-    else if (key == "--draft") draft = value;
-    else if (key == "--min-exact") minExact = std::stoul(value);
-    else if (key == "--max-cer") maxCer = std::stod(value);
-    else throw std::runtime_error("unknown option " + key);
+      load.weights = value == "bf16" ? LoadOptions::Weights::Bf16 : LoadOptions::Weights::Int8;
+    else if (key == "--draft")
+      draft = value;
+    else if (key == "--min-exact")
+      minExact = std::stoul(value);
+    else if (key == "--max-cer")
+      maxCer = std::stod(value);
+    else
+      throw std::runtime_error("unknown option " + key);
   }
   const bool int8 = load.weights != LoadOptions::Weights::Bf16;
   int failures = 0;
@@ -192,12 +198,14 @@ int run(int argc, char **argv) {
                 "%zu/%zu transcripts identical to Transformers, character error rate %.3f%% "
                 "(%zu/%zu)",
                 exact, results.size(), cer, errors, characters);
-  check(exact >= minExact.value_or(int8 ? 52 : 54) && cer <= maxCer.value_or(int8 ? 0.4 : 0.05), line);
+  check(exact >= minExact.value_or(int8 ? 52 : 54) && cer <= maxCer.value_or(int8 ? 0.4 : 0.05),
+        line);
 
   std::snprintf(line, sizeof line, "%zu word times: %.2f%% Transformers', %.2f%% within 0.02 s",
                 times, 100.0 * double(sameTimes) / double(times),
                 100.0 * double(nearTimes) / double(times));
-  check(!lost && times > 2500 && sameTimes * 100 >= times * 98 && nearTimes * 100 >= times * 99, line);
+  check(!lost && times > 2500 && sameTimes * 100 >= times * 98 && nearTimes * 100 >= times * 99,
+        line);
 
   const int layers =
       [readJson(model / "config.json")[@"decoder_config"][@"num_hidden_layers"] intValue];
@@ -224,14 +232,15 @@ int run(int argc, char **argv) {
     // The one place where Transformers all but tosses a coin: Nano's two best
     // tokens are 0.0018 logits apart (the median token's, 9.4).
     std::string tied = want;
-    if (const size_t at = want.find("约十五英里"); layers == 4 && language == "zh" && at != want.npos)
+    if (const size_t at = want.find("约十五英里");
+        layers == 4 && language == "zh" && at != want.npos)
       tied.replace(at, std::strlen("约十五英里"), "约15英里");
     const bool same = got[0].text == want, tie = !same && got[0].text == tied;
     const std::u32string a = points(@(want.c_str())), b = points(@(got[0].text.c_str()));
     const size_t wrong = same ? 0 : distance(a, b);
     const bool close = int8 && wrong * 50 <= a.size();
-    std::snprintf(line, sizeof line, "%.1f s of audio, language %s: %s", double(audio.size()) / 16000,
-                  language.empty() ? "detected" : language.c_str(),
+    std::snprintf(line, sizeof line, "%.1f s of audio, language %s: %s",
+                  double(audio.size()) / 16000, language.empty() ? "detected" : language.c_str(),
                   same  ? "identical to Transformers"
                   : tie ? "identical to Transformers but for its known tie"
                         : (std::to_string(wrong) + " character edits").c_str());

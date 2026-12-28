@@ -39,10 +39,11 @@ void gelu(std::vector<float> &x) {
     vvexpf(power, power, &n);
     for (size_t i = 0; i < count; ++i) {
       const float t = 1 / (1 + 0.3275911F * 0.70710678F * std::fabs(v[i]));
-      const float tail = t * (0.254829592F +
-                              t * (-0.284496736F +
-                                   t * (1.421413741F + t * (-1.453152027F + t * 1.061405429F)))) *
-                         power[i];
+      const float tail =
+          t *
+          (0.254829592F +
+           t * (-0.284496736F + t * (1.421413741F + t * (-1.453152027F + t * 1.061405429F)))) *
+          power[i];
       v[i] = v[i] >= 0 ? v[i] * (1 - 0.5F * tail) : v[i] * 0.5F * tail;
     }
   }
@@ -146,12 +147,13 @@ std::vector<std::pair<int, int>> placeBoundaries(std::span<const double> starts,
     double top = kNever;
     int topAt = low;
     for (int position = low; position <= high; ++position) {
-      double value = (end ? ends : starts)[size_t(position)] - penalty * std::abs(position - anchor);
+      double value =
+          (end ? ends : starts)[size_t(position)] - penalty * std::abs(position - anchor);
       int previousAt = 0;
       if (!steps.empty()) {
         const Step &before = steps.back();
-        const int latest = std::min(position - (end ? shortest : 0) - before.low,
-                                    int(before.best.size()) - 1);
+        const int latest =
+            std::min(position - (end ? shortest : 0) - before.low, int(before.best.size()) - 1);
         if (latest < 0 || before.best[size_t(latest)] <= kNever / 2) {
           value = kNever;
         } else {
@@ -184,8 +186,9 @@ Aligner::Convolution Aligner::convolution(const std::string &name, uint32_t inpu
                                           uint32_t outputs, uint32_t taps, bool linear) const {
   const std::string full = "aux_ctc.boundary_head." + name;
   const auto stored =
-      weights_.get(full + ".weight", linear ? std::vector<uint64_t>{outputs, inputs}
-                                            : std::vector<uint64_t>{outputs, inputs, taps})
+      weights_
+          .get(full + ".weight", linear ? std::vector<uint64_t>{outputs, inputs}
+                                        : std::vector<uint64_t>{outputs, inputs, taps})
           .floats();
   Convolution c{inputs, outputs, taps, std::vector<float>(stored.size()),
                 weights_.get(full + ".bias", {outputs}).floats()};
@@ -222,8 +225,10 @@ std::vector<Aligner::Labelled> Aligner::split(const std::string &text,
   if (writtenWithoutSpaces(text, language)) {
     std::string marked = kSpace;
     for (char c : text)
-      if (c == ' ') marked += kSpace;
-      else marked += c;
+      if (c == ' ')
+        marked += kSpace;
+      else
+        marked += c;
     std::string bytes;
     size_t missing = 0;
     for (uint32_t token : text_.encode(marked)) {
@@ -239,8 +244,10 @@ std::vector<Aligner::Labelled> Aligner::split(const std::string &text,
   } else {
     parts.emplace_back();
     for (char c : text)
-      if (c == ' ') parts.emplace_back();
-      else parts.back() += c;
+      if (c == ' ')
+        parts.emplace_back();
+      else
+        parts.back() += c;
   }
   std::vector<Labelled> words;
   for (std::string &part : parts) {
@@ -259,8 +266,8 @@ std::vector<float> Aligner::boundaryScores(std::span<const float> states,
                                            std::span<const float> mel) const {
   const size_t width = config_.alignment.width, inputs = config_.encoder.width;
   const size_t frames = mel.size() / kMelBins;
-  const auto convolve = [&](const Convolution &c, const float *input, size_t rows, uint32_t dilation,
-                            std::vector<float> &output) {
+  const auto convolve = [&](const Convolution &c, const float *input, size_t rows,
+                            uint32_t dilation, std::vector<float> &output) {
     output.resize(rows * c.outputs);
     for (size_t row = 0; row < rows; ++row)
       std::copy(c.bias.begin(), c.bias.end(), output.begin() + long(row * c.outputs));
@@ -312,7 +319,8 @@ std::vector<float> Aligner::labelScores(std::span<const float> states,
   for (size_t c = 0; c < count; ++c) {
     for (size_t m = 0; m < width; ++m)
       weights[m * count + c] = floatFromBf16(stored[size_t(classes[c]) * width + m]);
-    for (size_t row = 0; row < rows; ++row) scores[row * count + c] = floatFromBf16(bias[classes[c]]);
+    for (size_t row = 0; row < rows; ++row)
+      scores[row * count + c] = floatFromBf16(bias[classes[c]]);
   }
   multiplyAdd(states.data(), rows, width, weights.data(), count, scores.data());
   return scores;
@@ -325,7 +333,8 @@ bool Aligner::align(const std::string &text, const std::string &language,
   std::erase_if(parts, [](const Labelled &part) { return part.labels.empty(); });
   if (parts.empty()) return true;
   std::vector<uint32_t> labels, classes; // labels index `classes`
-  for (const Labelled &part : parts) labels.insert(labels.end(), part.labels.begin(), part.labels.end());
+  for (const Labelled &part : parts)
+    labels.insert(labels.end(), part.labels.begin(), part.labels.end());
   classes = labels;
   std::sort(classes.begin(), classes.end());
   classes.erase(std::unique(classes.begin(), classes.end()), classes.end());
@@ -357,7 +366,9 @@ bool Aligner::align(const std::string &text, const std::string &language,
   }
 
   std::vector<double> starts, ends;
-  const auto logSigmoid = [](double x) { return std::min(x, 0.0) - std::log1p(std::exp(-std::fabs(x))); };
+  const auto logSigmoid = [](double x) {
+    return std::min(x, 0.0) - std::log1p(std::exp(-std::fabs(x)));
+  };
   for (int frame = 0; frame <= frames; ++frame) { // the last word can end after the last frame
     const size_t from = 2 * size_t(std::min(frame, frames - 1));
     starts.push_back(logSigmoid(boundary[from]));

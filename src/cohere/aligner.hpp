@@ -46,7 +46,8 @@ public:
   // Config::Alignment names. Both are safe to call from several threads.
 
   // The boundary head's logits [frame][start, end]. Needs no transcript.
-  std::vector<float> boundaryScores(std::span<const float> states, std::span<const float> mel) const;
+  std::vector<float> boundaryScores(std::span<const float> states,
+                                    std::span<const float> mel) const;
   // Times are in seconds from the chunk's start. Returns false, and no words,
   // if the chunk is too short for the text.
   bool align(const std::string &text, const std::string &language, std::span<const float> ctc,
@@ -57,8 +58,8 @@ private:
     uint32_t inputs, outputs, taps;
     std::vector<float> weights, bias;
   };
-  Convolution convolution(const std::string &name, uint32_t inputs, uint32_t outputs,
-                          uint32_t taps, bool linear = false) const;
+  Convolution convolution(const std::string &name, uint32_t inputs, uint32_t outputs, uint32_t taps,
+                          bool linear = false) const;
 
   // The CTC head's logits [row][class] of these labels, without the softmax:
   // it would take the same from every path, as each has one class in every row.

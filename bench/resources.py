@@ -84,7 +84,8 @@ def main():
                 spread = "/".join(f"{e:.2f}" for e in energy[name])
                 print(f"| {Path(audio).name} | {batch} | {name} | {peak['footprint_bytes'] / 1e6:.0f} | "
                       f"{peak['metal_bytes'] / 1e6:.0f} | {peak['gpu_peak_watts']:.1f} | "
-                      f"{peak['gpu_peak_percent']:.0f} | {statistics.median(energy[name]):.2f} ({spread}) |", flush=True)
+                      f"{peak['gpu_peak_percent']:.0f} | {statistics.median(energy[name]):.2f} ({spread}) |",
+                      flush=True)
 
 
 if __name__ == "__main__":

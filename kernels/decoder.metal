@@ -33,8 +33,14 @@ struct Int8Weights {
   device const char4 *codes;
   device const half *scales;
   template <ushort M>
-  void multiply(device const float4 *input, uint quads, thread const uint (&rows)[M], uint block,
-                uint lane, uint first, uint last, thread float (&sums)[M]) const {
+  void multiply(device const float4 *input,
+                uint quads,
+                thread const uint (&rows)[M],
+                uint block,
+                uint lane,
+                uint first,
+                uint last,
+                thread float (&sums)[M]) const {
     device const char4 *w = codes + ulong(block) * quads * TS_LANES + lane;
     constexpr uint Run = TS_QUANT_GROUP / 4;
     const uint groups = quads / Run;
@@ -60,19 +66,26 @@ struct Bf16Weights {
   device const bfloat4 *codes;
   device const half *scales; // unused
   template <ushort M>
-  void multiply(device const float4 *input, uint quads, thread const uint (&rows)[M], uint block,
-                uint lane, uint first, uint last, thread float (&sums)[M]) const {
+  void multiply(device const float4 *input,
+                uint quads,
+                thread const uint (&rows)[M],
+                uint block,
+                uint lane,
+                uint first,
+                uint last,
+                thread float (&sums)[M]) const {
     device const bfloat4 *w = codes + ulong(block) * quads * TS_LANES + lane;
     for (uint i = first * TS_QUANT_GROUP / 4; i < last * TS_QUANT_GROUP / 4; ++i) {
       const float4 value = float4(w[i * TS_LANES]);
 #pragma unroll
-      for (ushort r = 0; r < M; ++r)
-        sums[r] += dot(value, input[ulong(rows[r]) * quads + i]);
+      for (ushort r = 0; r < M; ++r) sums[r] += dot(value, input[ulong(rows[r]) * quads + i]);
     }
   }
 };
 
-inline float inverse_rms(device const float4 *row, uint quads, constant MatvecParams &params,
+inline float inverse_rms(device const float4 *row,
+                         uint quads,
+                         constant MatvecParams &params,
                          uint lane) {
   float squares = 0.0f;
   for (uint i = lane; i < quads; i += TS_LANES) squares += dot(row[i], row[i]);
@@ -121,8 +134,8 @@ kernel void matvec(device const float4 *input [[buffer(0)]],
     for (ushort f = 0; f < factors; ++f)
       for (uint i = 0; i < TS_SPLITS; ++i)
         totals[f] += parts[((i * factors + f) * M + r) * TS_LANES + lane];
-    const float inverse = kNormalize ? inverse_rms(input + ulong(row) * quads, quads, params, lane)
-                                     : 1.0f;
+    const float inverse =
+        kNormalize ? inverse_rms(input + ulong(row) * quads, quads, params, lane) : 1.0f;
     float value = totals[0] * inverse;
     if (kKind == MatvecSwiglu) value = totals[1] * inverse * (value / (1.0f + exp(-value)));
     device float *out = output + ulong(row) * params.outputs + column;
@@ -153,8 +166,8 @@ kernel void matvec_argmax(device const float4 *input [[buffer(0)]],
     sums[r] = 0.0f;
   }
   const Weights weights{codes, scales};
-  weights.template multiply<M>(input, quads, rows, block, lane, 0,
-                               params.inputs / TS_QUANT_GROUP, sums);
+  weights.template multiply<M>(input, quads, rows, block, lane, 0, params.inputs / TS_QUANT_GROUP,
+                               sums);
 #pragma unroll
   for (ushort r = 0; r < M; ++r) {
     // The normalisation scales a row's logits alike; it matters to a selector
@@ -177,14 +190,13 @@ kernel void matvec_argmax(device const float4 *input [[buffer(0)]],
       top;
 }
 
-#define MATVEC(format, weights, code, m)                                                    \
-  template [[host_name("matvec_" format "_" #m)]] kernel void matvec<weights, code, m>(     \
-      device const float4 *, device const code *, device const half *, device float *,      \
-      constant MatvecParams &, uint2, uint, uint, threadgroup float *);                     \
-  template [[host_name("matvec_argmax_" format "_" #m)]] kernel void                        \
-  matvec_argmax<weights, code, m>(device const float4 *, device const code *,               \
-                                  device const half *, device Candidate *,                  \
-                                  constant MatvecParams &, uint2, uint, uint,               \
+#define MATVEC(format, weights, code, m)                                                           \
+  template [[host_name("matvec_" format "_" #m)]] kernel void matvec<weights, code, m>(            \
+      device const float4 *, device const code *, device const half *, device float *,             \
+      constant MatvecParams &, uint2, uint, uint, threadgroup float *);                            \
+  template [[host_name("matvec_argmax_" format "_" #m)]] kernel void                               \
+  matvec_argmax<weights, code, m>(device const float4 *, device const code *, device const half *, \
+                                  device Candidate *, constant MatvecParams &, uint2, uint, uint,  \
                                   threadgroup Candidate *);
 MATVEC("int8", Int8Weights, char4, 1)
 MATVEC("int8", Int8Weights, char4, 2)
@@ -201,7 +213,8 @@ MATVEC("bf16", Bf16Weights, bfloat4, 8)
 // takes an eighth of the inputs, then finishes one of the 8 rows. Input rows
 // are padded to whole tiles. Grid {outputs / 32, ceil(rows / 8)}, 256 threads.
 template <typename Code>
-kernel void accelerated(device float *input [[buffer(0)]], device Code *codes [[buffer(1)]],
+kernel void accelerated(device float *input [[buffer(0)]],
+                        device Code *codes [[buffer(1)]],
                         device const half *scales [[buffer(2)]],
                         device float *output [[buffer(3)]],
                         constant MatvecParams &params [[buffer(4)]],
@@ -239,8 +252,8 @@ kernel void accelerated(device float *input [[buffer(0)]], device Code *codes [[
       for (ushort i = 0; i < part.get_capacity(); ++i) {
         if (!part.is_valid_element(i)) continue;
         const uint column = part.get_multidimensional_index(i)[0];
-        sums[i] += Quantized ? part[i] * float(scales[(ulong(block) * groups + g) * N + column])
-                             : part[i];
+        sums[i] +=
+            Quantized ? part[i] * float(scales[(ulong(block) * groups + g) * N + column]) : part[i];
       }
     }
 #pragma unroll
@@ -260,8 +273,8 @@ kernel void accelerated(device float *input [[buffer(0)]], device Code *codes [[
       totals[f] += parts[((i * factors + f) * M + split) * N + lane];
   const uint quads = inputs / 4, column = group.x * N + lane;
   const float inverse =
-      kNormalize ? inverse_rms(reinterpret_cast<device const float4 *>(rows) + split * quads,
-                               quads, params, lane)
+      kNormalize ? inverse_rms(reinterpret_cast<device const float4 *>(rows) + split * quads, quads,
+                               params, lane)
                  : 1.0f;
   float value = totals[0] * inverse;
   if (kKind == MatvecArgmax) {
@@ -277,12 +290,24 @@ kernel void accelerated(device float *input [[buffer(0)]], device Code *codes [[
   if (kKind == MatvecResidual) value += *out;
   *out = value;
 }
-template [[host_name("accelerated_int8")]] kernel void accelerated<int8_t>(
-    device float *, device int8_t *, device const half *, device float *,
-    constant MatvecParams &, uint2, uint, uint, threadgroup float *);
-template [[host_name("accelerated_bf16")]] kernel void accelerated<bfloat>(
-    device float *, device bfloat *, device const half *, device float *,
-    constant MatvecParams &, uint2, uint, uint, threadgroup float *);
+template [[host_name("accelerated_int8")]] kernel void accelerated<int8_t>(device float *,
+                                                                           device int8_t *,
+                                                                           device const half *,
+                                                                           device float *,
+                                                                           constant MatvecParams &,
+                                                                           uint2,
+                                                                           uint,
+                                                                           uint,
+                                                                           threadgroup float *);
+template [[host_name("accelerated_bf16")]] kernel void accelerated<bfloat>(device float *,
+                                                                           device bfloat *,
+                                                                           device const half *,
+                                                                           device float *,
+                                                                           constant MatvecParams &,
+                                                                           uint2,
+                                                                           uint,
+                                                                           uint,
+                                                                           threadgroup float *);
 
 // ---------------------------------------------------------------------------
 // Grid {width / 4, rows}.
@@ -335,10 +360,9 @@ kernel void self_prepare(device float *qkv [[buffer(0)]],
       rsqrt(simd_sum(dot(first, first) + dot(second, second)) / float(dim) + params.eps);
   const float2 a = rotate_pair(
       first * inverse * float2(float(weight[lane]), float(weight[lane + half_dim])), angles[lane]);
-  const float2 b =
-      rotate_pair(second * inverse *
-                      float2(float(weight[lane + 32]), float(weight[lane + 32 + half_dim])),
-                  angles[lane + 32]);
+  const float2 b = rotate_pair(
+      second * inverse * float2(float(weight[lane + 32]), float(weight[lane + 32 + half_dim])),
+      angles[lane + 32]);
   out[lane] = a.x;
   out[lane + half_dim] = a.y;
   out[lane + 32] = b.x;
@@ -358,12 +382,19 @@ template <ushort M> struct AttentionParts {
 };
 
 template <ushort M, typename Key, typename Value>
-inline void attend(thread const float4 (&query)[M], thread const uint (&counts)[M], ushort live,
-                   device const Key *keys, device const Value *values, float scale,
-                   device float4 *output, uint row_stride, uint split, uint lane,
+inline void attend(thread const float4 (&query)[M],
+                   thread const uint (&counts)[M],
+                   ushort live,
+                   device const Key *keys,
+                   device const Value *values,
+                   float scale,
+                   device float4 *output,
+                   uint row_stride,
+                   uint split,
+                   uint lane,
                    threadgroup AttentionParts<M> &parts) {
   const uint count = counts[live - 1]; // the most: positions ascend
-  float top[M], sum[M]; // the same in every lane
+  float top[M], sum[M];                // the same in every lane
 #pragma unroll
   for (ushort r = 0; r < M; ++r) top[r] = -INFINITY;
   // Four keys at a time, so that their loads overlap; a cache holds a multiple
@@ -464,9 +495,8 @@ kernel void self_attention(device const float4 *qkv [[buffer(0)]],
     counts[r] = rows[params.whole_run ? end : row].position + 1;
   }
   const uint kv = group.x * params.kv_heads / params.heads;
-  const ulong cache =
-      (ulong(rows[at.x].stream) * params.stream_stride + params.layer_offset) / 4 +
-      ulong(kv) * params.capacity * 32;
+  const ulong cache = (ulong(rows[at.x].stream) * params.stream_stride + params.layer_offset) / 4 +
+                      ulong(kv) * params.capacity * 32;
   attend<M>(query, counts, at.y, keys + cache, values + cache, rsqrt(float(params.head_dim)),
             output + (ulong(at.x) * params.heads + group.x) * 32, params.heads * 32, split, lane,
             parts);
@@ -496,22 +526,21 @@ kernel void cross_attention(device const float4 *queries [[buffer(0)]],
                float4(norm[lane]);
     counts[r] = rows[row].encoder_rows;
   }
-  const ulong cache =
-      (ulong(rows[at.x].stream) * params.stream_stride + params.layer_offset) / 4 +
-      ulong(group.x) * params.capacity * 32;
+  const ulong cache = (ulong(rows[at.x].stream) * params.stream_stride + params.layer_offset) / 4 +
+                      ulong(group.x) * params.capacity * 32;
   attend<M>(query, counts, at.y, keys + cache, values + cache, rsqrt(float(params.head_dim)),
             output + (ulong(at.x) * params.heads + group.x) * 32, params.heads * 32, split, lane,
             parts);
 }
 
-#define ATTENTION(m)                                                                          \
-  template [[host_name("self_attention_" #m)]] kernel void self_attention<m>(                 \
-      device const float4 *, device const float4 *, device const float4 *, device float4 *,   \
-      device const DecoderRow *, constant DecoderAttentionParams &, uint2, uint, uint);       \
-  template [[host_name("cross_attention_" #m)]] kernel void cross_attention<m>(               \
-      device const float4 *, device const half4 *, device const bfloat4 *, device float4 *,   \
-      device const DecoderRow *, constant DecoderAttentionParams &, device const bfloat4 *,   \
-      uint2, uint, uint);
+#define ATTENTION(m)                                                                               \
+  template [[host_name("self_attention_" #m)]] kernel void self_attention<m>(                      \
+      device const float4 *, device const float4 *, device const float4 *, device float4 *,        \
+      device const DecoderRow *, constant DecoderAttentionParams &, uint2, uint, uint);            \
+  template [[host_name("cross_attention_" #m)]] kernel void cross_attention<m>(                    \
+      device const float4 *, device const half4 *, device const bfloat4 *, device float4 *,        \
+      device const DecoderRow *, constant DecoderAttentionParams &, device const bfloat4 *, uint2, \
+      uint, uint);
 ATTENTION(1)
 ATTENTION(4)
 
@@ -529,13 +558,13 @@ inline uint best_token(device const Candidate *candidates, uint count, uint lane
 }
 
 kernel void commit(device const Candidate *candidates [[buffer(0)]],
-                   device DecoderRow *rows [[buffer(1)]],       // [slot][1 + proposals]
-                   device uint *tokens [[buffer(2)]],           // [slot][1 + proposals]
-                   device uint *outputs [[buffer(3)]],          // [stream][position]
-                   device uint *ended [[buffer(4)]],            // [stream]
+                   device DecoderRow *rows [[buffer(1)]], // [slot][1 + proposals]
+                   device uint *tokens [[buffer(2)]],     // [slot][1 + proposals]
+                   device uint *outputs [[buffer(3)]],    // [stream][position]
+                   device uint *ended [[buffer(4)]],      // [stream]
                    device packed_uint3 *dispatches [[buffer(5)]],
                    constant CommitParams &params [[buffer(6)]],
-                   device StreamCounts *counts [[buffer(7)]],    // [stream]
+                   device StreamCounts *counts [[buffer(7)]], // [stream]
                    uint lane [[thread_index_in_simdgroup]]) {
   const uint width = 1 + params.proposals;
   uint live = 0;
@@ -616,13 +645,17 @@ kernel void draft_rows(device const bfloat4 *embedding [[buffer(0)]],
 // The two-tap convolution around a sublayer: a row and the one before it, each
 // times a weight per channel plus one per 16 channels that depends on the row.
 // `base` is [stage][tap][width], `dynamic` [row][stage][tap][width / 16].
-inline float4 convolve(float4 here, float4 before, uint row, uint quad,
-                       device const bfloat4 *base, device const float *dynamic,
+inline float4 convolve(float4 here,
+                       float4 before,
+                       uint row,
+                       uint quad,
+                       device const bfloat4 *base,
+                       device const float *dynamic,
                        constant DraftConvParams &params) {
   const uint quads = params.width / 4, groups = params.width / TS_CONV_GROUP;
   device const bfloat4 *fixed = base + params.stage * 2 * quads + quad;
-  device const float *moving = dynamic + (ulong(row) * 4 + params.stage * 2) * groups +
-                               quad / (TS_CONV_GROUP / 4);
+  device const float *moving =
+      dynamic + (ulong(row) * 4 + params.stage * 2) * groups + quad / (TS_CONV_GROUP / 4);
   return here * (float4(fixed[0]) + moving[0]) + before * (float4(fixed[quads]) + moving[groups]);
 }
 
@@ -646,9 +679,9 @@ kernel void draft_conv_in(device const float4 *input [[buffer(0)]],
   if (first) inverse.y = 0.0f;
   for (uint i = lane; i < quads; i += 32) {
     const float4 weight = float4(norm[i]);
-    output[ulong(row) * quads + i] = convolve(here[i] * inverse.x * weight,
-                                              before[i] * inverse.y * weight, row, i, base,
-                                              dynamic, params);
+    output[ulong(row) * quads + i] =
+        convolve(here[i] * inverse.x * weight, before[i] * inverse.y * weight, row, i, base,
+                 dynamic, params);
   }
 }
 
@@ -723,7 +756,7 @@ kernel void top_candidates(device const float *logits [[buffer(0)]],
 // Walks a slot's proposals in order: a candidate's score is its logit plus how
 // well it follows the token before. Grid {slots}, a lane a candidate.
 kernel void propose(device const Candidate *candidates [[buffer(0)]],
-                    device const float4 *gates [[buffer(1)]],   // [slot][1 + proposals][rank]
+                    device const float4 *gates [[buffer(1)]],     // [slot][1 + proposals][rank]
                     device const bfloat4 *previous [[buffer(2)]], // [token][rank]
                     device const bfloat4 *next [[buffer(3)]],     // [token][rank]
                     device uint *tokens [[buffer(4)]],            // [slot][1 + proposals]

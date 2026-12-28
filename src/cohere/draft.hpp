@@ -12,8 +12,8 @@ namespace tsplash::cohere {
 struct DraftConfig {
   std::vector<uint32_t> targetLayers;  // per draft layer, whose cross-attention cache it reads
   std::vector<uint32_t> contextLayers; // the target layers whose outputs are its context
-  uint32_t proposals;                 // at most this many a pass
-  uint32_t candidates, rank;          // the selector's
+  uint32_t proposals;                  // at most this many a pass
+  uint32_t candidates, rank;           // the selector's
 };
 
 // Throws unless the draft fits this target.

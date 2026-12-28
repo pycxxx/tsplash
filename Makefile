@@ -3,6 +3,8 @@
 # make model-test  the tests that need one: MODEL=DIR [DRAFT=DIR]
 # make install     copies it to PREFIX/bin, /usr/local by default
 # make dist        packs build/tsplash-VERSION-macos-arm64.tar.gz for a release
+# make format      formats the C++, Objective-C++ and Metal sources
+# make lint        fails if they are not formatted
 # Needs Xcode or its command line tools. The kernels are embedded as source and
 # compiled by macOS when the program starts, so no Metal toolchain is needed.
 
@@ -24,7 +26,7 @@ OBJECTS := $(patsubst %,$(BUILD)/%.o,$(LIBRARY))
 LINK = $(CXX) $(CXXFLAGS) $(filter %.o,$^) $(FRAMEWORKS) \
   $(foreach k,$(KERNELS),-Wl,-sectcreate,__METAL,$(k),$(BUILD)/$(k).metal) -o $@
 
-.PHONY: all install dist test model-test clean
+.PHONY: all install dist test model-test format lint clean
 all: $(BUILD)/tsplash
 
 $(BUILD)/tsplash: $(OBJECTS) $(BUILD)/src/main.mm.o $(SOURCES)
@@ -79,6 +81,13 @@ model-test: $(BUILD)/model_tests $(BUILD)/draft_tests
 	$(BUILD)/model_tests "$(MODEL)" $(if $(DRAFT),--draft "$(DRAFT)")
 	$(BUILD)/model_tests "$(MODEL)" --weights bf16 $(if $(DRAFT),--draft "$(DRAFT)")
 	$(if $(DRAFT),$(BUILD)/draft_tests "$(MODEL)" "$(DRAFT)")
+
+FORMATTED := $(wildcard src/*.* src/*/*.* kernels/*.* tests/*.mm bench/*.mm)
+format:
+	xcrun clang-format -i $(FORMATTED)
+
+lint:
+	xcrun clang-format --dry-run -Werror $(FORMATTED)
 
 clean:
 	rm -rf $(BUILD)

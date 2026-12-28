@@ -48,9 +48,10 @@ def functions(model: str):
     for count in (560000, 560001, 1700000):
         chunks = extractor._split_audio_chunks_energy(torch.tensor(noise(count)))
         result["splits"][str(count)] = [len(chunk) for chunk in chunks]
-    for texts in (["a b", "", "c"], ["你好，", "世界。"], ["カタカナ", "abc"], ["abcd", "漢字"], ["한국어", "문장"], ["é́é", "漢字漢"]):
-        spaced = processing.CohereAsrV2Processor._reassemble_chunk_texts(texts, [(0, i) for i in range(len(texts))], " ")[0]
-        joined = processing.CohereAsrV2Processor._reassemble_chunk_texts(texts, [(0, i) for i in range(len(texts))], "")[0]
+    for texts in (["a b", "", "c"], ["你好，", "世界。"], ["カタカナ", "abc"], ["abcd", "漢字"], ["한국어", "문장"],
+                  ["é́é", "漢字漢"]):
+        join, places = processing.CohereAsrV2Processor._reassemble_chunk_texts, [(0, i) for i in range(len(texts))]
+        spaced, joined = join(texts, places, " ")[0], join(texts, places, "")[0]
         result["joins"].append({
             "texts": texts, "en": spaced, "zh": joined,
             "": joined if processing._is_chinese_or_japanese_script(joined) else spaced,

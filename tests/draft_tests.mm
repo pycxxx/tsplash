@@ -114,12 +114,13 @@ struct DecoderProbe {
     for (uint32_t s = 0; s < draft.proposals; ++s) {
       worst = std::max(worst, distance(&want[s * d.width], got + s * d.width, d.width));
       for (uint32_t c = 0; c < C; ++c)
-        worstLogit = std::max(
-            worstLogit, double(std::fabs(top[s * d.vocabulary +
-                                             integer("candidate_ids", s * C + c)] -
-                                         logits[s * C + c])));
+        worstLogit =
+            std::max(worstLogit,
+                     double(std::fabs(top[s * d.vocabulary + integer("candidate_ids", s * C + c)] -
+                                      logits[s * C + c])));
       uint32_t best;
-      std::memcpy(&best, static_cast<const uint32_t *>(decoder.top_.contents) + (1 + s) * C * 2 + 1, 4);
+      std::memcpy(&best, static_cast<const uint32_t *>(decoder.top_.contents) + (1 + s) * C * 2 + 1,
+                  4);
       sameTop += best == integer("candidate_ids", s * C);
       sameProposals += tokens[1 + s] == integer("proposal", s);
     }

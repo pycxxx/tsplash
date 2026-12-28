@@ -14,7 +14,8 @@ namespace tsplash {
 uint16_t bf16FromFloat(float value) {
   uint32_t bits;
   std::memcpy(&bits, &value, 4);
-  if ((bits & 0x7F800000U) == 0x7F800000U && (bits & 0x007FFFFFU)) return uint16_t(bits >> 16) | 0x40;
+  if ((bits & 0x7F800000U) == 0x7F800000U && (bits & 0x007FFFFFU))
+    return uint16_t(bits >> 16) | 0x40;
   return uint16_t((bits + 0x7FFFU + ((bits >> 16) & 1U)) >> 16);
 }
 
@@ -57,7 +58,7 @@ std::vector<float> TensorView::floats() const {
 Safetensors::Safetensors(const std::filesystem::path &file) : path_(file.string()) {
   const int descriptor = open(path_.c_str(), O_RDONLY);
   if (descriptor < 0) throw std::runtime_error("cannot open " + path_);
-  struct stat status {};
+  struct stat status{};
   if (fstat(descriptor, &status) != 0 || status.st_size < 8) {
     close(descriptor);
     throw std::runtime_error("not a safetensors file: " + path_);
@@ -85,7 +86,8 @@ Safetensors::Safetensors(const std::filesystem::path &file) : path_(file.string(
                                         length:header
                                   freeWhenDone:NO];
     NSDictionary *root = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
-    if (![root isKindOfClass:[NSDictionary class]]) problem = "the header is not a JSON object";
+    if (![root isKindOfClass:[NSDictionary class]])
+      problem = "the header is not a JSON object";
     else
       for (NSString *key in root) {
         if ([key isEqualToString:@"__metadata__"]) continue;
@@ -104,7 +106,7 @@ Safetensors::Safetensors(const std::filesystem::path &file) : path_(file.string(
         for (NSNumber *d in entry[@"shape"]) view.shape.push_back(d.unsignedLongLongValue);
         const uint64_t begin = [entry[@"data_offsets"][0] unsignedLongLongValue];
         const uint64_t end = [entry[@"data_offsets"][1] unsignedLongLongValue];
-        const uint64_t width = view.dtype == "BF16" || view.dtype == "F16" ? 2
+        const uint64_t width = view.dtype == "BF16" || view.dtype == "F16"  ? 2
                                : view.dtype == "F32" || view.dtype == "I32" ? 4
                                : view.dtype == "I64" || view.dtype == "F64" ? 8
                                                                             : 1;

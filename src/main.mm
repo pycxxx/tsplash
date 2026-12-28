@@ -67,10 +67,10 @@ std::string json(const std::string &file, const Transcript &result, const Timing
       object[@"words"] = words;
       object[@"alignment_ms"] = rounded(timing.alignment);
     }
-    NSData *data = [NSJSONSerialization dataWithJSONObject:object
-                                                   options:NSJSONWritingSortedKeys |
-                                                           NSJSONWritingWithoutEscapingSlashes
-                                                     error:nil];
+    NSData *data = [NSJSONSerialization
+        dataWithJSONObject:object
+                   options:NSJSONWritingSortedKeys | NSJSONWritingWithoutEscapingSlashes
+                     error:nil];
     return std::string(static_cast<const char *>(data.bytes), data.length);
   }
 }
@@ -122,8 +122,7 @@ int main(int argc, char **argv) {
         const std::string format = value();
         if (format != "int8" && format != "bf16")
           throw std::invalid_argument("--weights takes int8 or bf16");
-        load.weights =
-            format == "int8" ? LoadOptions::Weights::Int8 : LoadOptions::Weights::Bf16;
+        load.weights = format == "int8" ? LoadOptions::Weights::Int8 : LoadOptions::Weights::Bf16;
       } else if (argument == "--batch") {
         options.batch = number(1, 64);
       } else if (argument == "--repeat") {

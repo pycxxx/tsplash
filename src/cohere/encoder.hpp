@@ -18,9 +18,7 @@ inline constexpr uint32_t kMaxEncoderRows = (kMaxFrames + 7) / 8;
 // Row buffers and cross-attention caches hold whole tiles of 64 rows.
 inline constexpr uint32_t kEncoderCapacity = (kMaxEncoderRows + 127) / 128 * 128;
 
-inline uint32_t encoderRows(uint32_t frames) {
-  return (((frames + 1) / 2 + 1) / 2 + 1) / 2;
-}
+inline uint32_t encoderRows(uint32_t frames) { return (((frames + 1) / 2 + 1) / 2 + 1) / 2; }
 
 class Encoder {
 public:

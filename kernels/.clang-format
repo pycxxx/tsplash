@@ -1,0 +1,6 @@
+BasedOnStyle: InheritParentConfig
+# A kernel has one argument a line.
+BinPackParameters: false
+AllowAllParametersOfDeclarationOnNextLine: false
+PenaltyReturnTypeOnItsOwnLine: 1000
+SortIncludes: Never
