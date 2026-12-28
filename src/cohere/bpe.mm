@@ -1,6 +1,7 @@
 #include "cohere/bpe.hpp"
 
-#import <Foundation/Foundation.h>
+#include "cohere/pieces.hpp"
+#include "core/json.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -11,18 +12,11 @@ namespace {
 
 uint64_t pairOf(uint32_t a, uint32_t b) { return uint64_t(a) << 32 | b; }
 
-size_t characterBytes(unsigned char first) {
-  return first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
-}
-
 } // namespace
 
 Bpe::Bpe(const std::filesystem::path &file) {
   @autoreleasepool {
-    NSData *data = [NSData dataWithContentsOfFile:@(file.c_str())];
-    if (!data) throw std::runtime_error("cannot read " + file.string());
-    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    NSDictionary *model = [root isKindOfClass:[NSDictionary class]] ? root[@"model"] : nil;
+    NSDictionary *model = readJson(file)[@"model"];
     if (![model[@"type"] isEqual:@"BPE"] || ![model[@"byte_fallback"] isEqual:@YES])
       throw std::runtime_error("not a BPE tokenizer with byte fallback: " + file.string());
     NSDictionary *vocab = model[@"vocab"];

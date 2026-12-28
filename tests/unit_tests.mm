@@ -143,7 +143,7 @@ void testProjections() {
   Gpu gpu;
   std::mt19937 random(1);
   std::normal_distribution<float> normal;
-  constexpr uint32_t I = 192, O = 256, Rows = 19, Padded = 24;
+  constexpr uint32_t I = 192, O = 256, kRows = 19, kPadded = 24;
   for (WeightFormat format : {WeightFormat::Bf16, WeightFormat::Int8})
     for (Matvec kind : {Matvec::Store, Matvec::Residual, Matvec::Swiglu, Matvec::Argmax})
       for (bool normalize : {false, true}) {
@@ -154,14 +154,14 @@ void testProjections() {
             makeProjection(gpu, weights, I, format,
                            normalize ? std::span<const float>(norm) : std::span<const float>(),
                            1e-9F);
-        id<MTLBuffer> input = gpu.buffer(Padded * I * 4);
+        id<MTLBuffer> input = gpu.buffer(kPadded * I * 4);
         auto *x = static_cast<float *>(input.contents);
-        for (uint32_t i = 0; i < Padded * I; ++i) x[i] = normal(random);
+        for (uint32_t i = 0; i < kPadded * I; ++i) x[i] = normal(random);
         const uint32_t outputs = kind == Matvec::Swiglu ? O / 2 : O;
         const uint32_t stride = kind == Matvec::Argmax ? O / argmaxColumns(p) * 2 : outputs;
         const auto run = [&](Slice from, uint32_t rows) {
-          id<MTLBuffer> output = gpu.buffer(Padded * O * 4);
-          for (uint32_t i = 0; i < Padded * O; ++i) static_cast<float *>(output.contents)[i] = 1;
+          id<MTLBuffer> output = gpu.buffer(kPadded * O * 4);
+          for (uint32_t i = 0; i < kPadded * O; ++i) static_cast<float *>(output.contents)[i] = 1;
           id<MTLCommandBuffer> commands = gpu.commands();
           {
             Recorder recorder(commands);
@@ -170,11 +170,11 @@ void testProjections() {
           finish(commands);
           return output;
         };
-        id<MTLBuffer> all = run(input, Rows);
+        id<MTLBuffer> all = run(input, kRows);
         const auto *got = static_cast<const float *>(all.contents);
         double error = 0, size = 0;
         bool same = true, contained = true;
-        for (uint32_t r = 0; r < Rows; ++r) {
+        for (uint32_t r = 0; r < kRows; ++r) {
           double squares = 0;
           for (uint32_t k = 0; k < I; ++k) squares += double(x[r * I + k]) * x[r * I + k];
           const double scale = normalize ? 1 / std::sqrt(squares / I + 1e-9) : 1;
@@ -207,7 +207,7 @@ void testProjections() {
         }
         for (uint32_t rows = 2; rows < 10; ++rows)
           same &= std::memcmp(run(input, rows).contents, got, rows * stride * 4) == 0;
-        for (uint32_t i = Rows * stride; i < Padded * stride; ++i) contained &= got[i] == 1;
+        for (uint32_t i = kRows * stride; i < kPadded * stride; ++i) contained &= got[i] == 1;
         const double relative = std::sqrt(error / size);
         const char *kinds[] = {"store", "residual", "swiglu", "argmax"};
         const std::string name = std::string(gpu.accelerators() ? "accelerated " : "plain ") +
@@ -226,7 +226,7 @@ void testDense(const std::filesystem::path &directory) {
   Gpu gpu;
   std::mt19937 random(2);
   std::normal_distribution<float> normal;
-  constexpr uint32_t I = 256, O = 128, Rows = 70, Padded = 128;
+  constexpr uint32_t I = 256, O = 128, kRows = 70, kPadded = 128;
   std::vector<uint16_t> tensors(2 * O * I + 2 * O); // a.weight, b.weight, a.bias, b.bias
   for (uint16_t &w : tensors) w = bf16FromFloat(0.1F * normal(random));
   std::fill_n(tensors.begin() + 3 * I, I, uint16_t(0)); // an output without weights
@@ -244,9 +244,9 @@ void testDense(const std::filesystem::path &directory) {
     out.write(reinterpret_cast<const char *>(tensors.data()), std::streamsize(tensors.size() * 2));
   }
   const Safetensors weights(file);
-  id<MTLBuffer> input = gpu.buffer(Padded * I * 2);
+  id<MTLBuffer> input = gpu.buffer(kPadded * I * 2);
   auto *x = static_cast<uint16_t *>(input.contents);
-  for (uint32_t i = 0; i < Padded * I; ++i) x[i] = bf16FromFloat(normal(random));
+  for (uint32_t i = 0; i < kPadded * I; ++i) x[i] = bf16FromFloat(normal(random));
   const auto silu = [](double v) { return v / (1 + std::exp(-v)); };
   for (WeightFormat format : {WeightFormat::Bf16, WeightFormat::Int8})
     for (const std::string kernel : {"dense_plain", "dense_residual", "dense_swiglu", "dense_glu"}) {
@@ -254,22 +254,22 @@ void testDense(const std::filesystem::path &directory) {
       const bool gated = kernel == "dense_swiglu" || kernel == "dense_glu";
       const bool wide = kernel == "dense_residual";
       const uint32_t outputs = gated ? O : 2 * O;
-      id<MTLBuffer> output = gpu.buffer(Padded * 2 * O * 4);
+      id<MTLBuffer> output = gpu.buffer(kPadded * 2 * O * 4);
       auto *floats = static_cast<float *>(output.contents);
       auto *halves = static_cast<uint16_t *>(output.contents);
-      for (uint32_t i = 0; i < Padded * outputs; ++i)
+      for (uint32_t i = 0; i < kPadded * outputs; ++i)
         if (wide) floats[i] = 1;
         else halves[i] = bf16FromFloat(1);
       id<MTLCommandBuffer> commands = gpu.commands();
       {
         Recorder recorder(commands);
-        recordDense(recorder, gpu, kernel, dense, input, output, Rows, 0.5F);
+        recordDense(recorder, gpu, kernel, dense, input, output, kRows, 0.5F);
       }
       finish(commands);
       const auto got = [&](uint32_t i) { return wide ? floats[i] : floatFromBf16(halves[i]); };
       double error = 0, size = 0;
       bool contained = true;
-      for (uint32_t r = 0; r < Rows; ++r) {
+      for (uint32_t r = 0; r < kRows; ++r) {
         std::vector<double> y(2 * O);
         for (uint32_t n = 0; n < 2 * O; ++n) {
           y[n] = floatFromBf16(tensors[2 * O * I + n]);
@@ -286,7 +286,7 @@ void testDense(const std::filesystem::path &directory) {
           size += want * want;
         }
       }
-      for (uint32_t i = Rows * outputs; i < Padded * outputs; ++i) contained &= got(i) == 1;
+      for (uint32_t i = kRows * outputs; i < kPadded * outputs; ++i) contained &= got(i) == 1;
       const double relative = std::sqrt(error / size);
       const std::string name = kernel + (format == WeightFormat::Int8 ? " int8" : " bf16");
       check(relative < (format == WeightFormat::Int8 ? 1.5e-2 : 3e-3),

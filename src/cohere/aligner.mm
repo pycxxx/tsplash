@@ -1,6 +1,7 @@
 #include "cohere/aligner.hpp"
 
 #include "cohere/features.hpp"
+#include "cohere/pieces.hpp"
 #include "cohere/tokenizer.hpp"
 
 #import <Accelerate/Accelerate.h>
@@ -18,7 +19,6 @@ constexpr uint32_t kSubsampling = 8;
 // processor_config.json's word_boundary_*, in frames.
 constexpr int kWindow = 48, kShortest = 6;
 constexpr double kPenalty = 0.05;
-constexpr const char *kSpace = "\xE2\x96\x81"; // ▁
 
 // output[rows][n] += input[rows][m] weights[m][n]
 void multiplyAdd(const float *input, size_t rows, size_t m, const float *weights, size_t n,
@@ -29,10 +29,10 @@ void multiplyAdd(const float *input, size_t rows, size_t m, const float *weights
 
 // GELU, with erf to 1.5e-7 (Abramowitz and Stegun, 7.1.26).
 void gelu(std::vector<float> &x) {
-  constexpr size_t Run = 1024;
-  float power[Run];
-  for (size_t at = 0; at < x.size(); at += Run) {
-    const size_t count = std::min(Run, x.size() - at);
+  constexpr size_t kRun = 1024;
+  float power[kRun];
+  for (size_t at = 0; at < x.size(); at += kRun) {
+    const size_t count = std::min(kRun, x.size() - at);
     float *v = x.data() + at;
     for (size_t i = 0; i < count; ++i) power[i] = -0.5F * v[i] * v[i];
     const int n = int(count);
@@ -78,7 +78,7 @@ std::string spoken(const std::string &word) {
                    @"(?<![\\p{Nd}\\p{No}])\\.",
                    @"");
     text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    text = [text stringByReplacingOccurrencesOfString:@" " withString:@(kSpace)];
+    text = [text stringByReplacingOccurrencesOfString:@" " withString:@(kSpace.c_str())];
     return text.UTF8String;
   }
 }
@@ -93,17 +93,17 @@ std::vector<std::pair<int, int>> alignLabels(std::span<const float> scores, size
   if (labels.empty() || rows < needed) return {};
   const uint32_t blank = uint32_t(classes - 1);
   const auto classOf = [&](size_t state) { return state % 2 ? labels[state / 2] : blank; };
-  constexpr double Never = -std::numeric_limits<double>::infinity();
-  std::vector<double> best(states, Never), next(states);
+  constexpr double kNever = -std::numeric_limits<double>::infinity();
+  std::vector<double> best(states, kNever), next(states);
   std::vector<uint8_t> from(rows * states);
   best[0] = scores[blank];
   best[1] = scores[labels[0]];
   for (size_t row = 1; row < rows; ++row) {
     const float *here = scores.data() + row * classes;
     for (size_t s = 0; s < states; ++s) {
-      const double stay = best[s], step = s ? best[s - 1] : Never;
+      const double stay = best[s], step = s ? best[s - 1] : kNever;
       const double skip =
-          s > 1 && s % 2 && labels[s / 2] != labels[s / 2 - 1] ? best[s - 2] : Never;
+          s > 1 && s % 2 && labels[s / 2] != labels[s / 2 - 1] ? best[s - 2] : kNever;
       const uint8_t moved = skip > step && skip > stay ? 2 : step > stay && step > skip ? 1 : 0;
       from[row * states + s] = moved;
       next[s] = (moved == 2 ? skip : moved ? step : stay) + here[classOf(s)];
@@ -127,7 +127,7 @@ std::vector<std::pair<int, int>> placeBoundaries(std::span<const double> starts,
                                                  std::span<const double> ends,
                                                  std::span<const std::pair<int, int>> anchors,
                                                  int window, double penalty, int shortest) {
-  constexpr double Never = -1e18;
+  constexpr double kNever = -1e18;
   struct Step {
     int low;
     std::vector<double> best;    // over the positions up to each
@@ -143,7 +143,7 @@ std::vector<std::pair<int, int>> placeBoundaries(std::span<const double> starts,
     const int high = std::min(int(starts.size()) - 1, anchor + window);
     if (low > high) return {};
     Step step{low, {}, {}, {}};
-    double top = Never;
+    double top = kNever;
     int topAt = low;
     for (int position = low; position <= high; ++position) {
       double value = (end ? ends : starts)[size_t(position)] - penalty * std::abs(position - anchor);
@@ -152,8 +152,8 @@ std::vector<std::pair<int, int>> placeBoundaries(std::span<const double> starts,
         const Step &before = steps.back();
         const int latest = std::min(position - (end ? shortest : 0) - before.low,
                                     int(before.best.size()) - 1);
-        if (latest < 0 || before.best[size_t(latest)] <= Never / 2) {
-          value = Never;
+        if (latest < 0 || before.best[size_t(latest)] <= kNever / 2) {
+          value = kNever;
         } else {
           value += before.best[size_t(latest)];
           previousAt = before.bestAt[size_t(latest)];
@@ -169,7 +169,7 @@ std::vector<std::pair<int, int>> placeBoundaries(std::span<const double> starts,
       step.bestAt.push_back(topAt);
       step.previousAt.push_back(previousAt);
     }
-    if (top <= Never / 2) return {};
+    if (top <= kNever / 2) return {};
     steps.push_back(std::move(step));
   }
   std::vector<std::pair<int, int>> placed(anchors.size());
@@ -228,16 +228,13 @@ std::vector<Aligner::Labelled> Aligner::split(const std::string &text,
     size_t missing = 0;
     for (uint32_t token : text_.encode(marked)) {
       const std::string &piece = text_.piece(token);
-      if (piece.size() == 6 && piece.starts_with("<0x")) { // together, a character
-        const auto byte = static_cast<unsigned char>(std::stoul(piece.substr(3, 2), nullptr, 16));
-        if (bytes.empty()) missing = byte < 0x80 ? 1 : byte < 0xE0 ? 2 : byte < 0xF0 ? 3 : 4;
-        bytes += char(byte);
+      if (const auto byte = byteOf(piece)) { // together, a character
+        if (bytes.empty()) missing = characterBytes(*byte);
+        bytes += char(*byte);
         if (bytes.size() == missing) parts.push_back(std::exchange(bytes, {}));
         continue;
       }
-      std::string part = piece;
-      for (size_t at; (at = part.find(kSpace)) != std::string::npos;) part.replace(at, 3, " ");
-      parts.push_back(part);
+      parts.push_back(withSpaces(piece));
     }
   } else {
     parts.emplace_back();
@@ -302,6 +299,25 @@ std::vector<float> Aligner::boundaryScores(std::span<const float> states,
   return scores;
 }
 
+std::vector<float> Aligner::labelScores(std::span<const float> states,
+                                        std::span<const uint32_t> classes) const {
+  const size_t width = config_.encoder.width, rows = states.size() / width, count = classes.size();
+  const auto &a = config_.alignment;
+  const std::string head = "aux_ctc.heads." + std::to_string(a.ctcLayer) + ".net.1.";
+  const auto *stored = reinterpret_cast<const uint16_t *>(
+      weights_.get(head + "weight", {a.vocabulary, width, 1}).bytes.data());
+  const auto *bias =
+      reinterpret_cast<const uint16_t *>(weights_.get(head + "bias", {a.vocabulary}).bytes.data());
+  std::vector<float> weights(width * count), scores(rows * count);
+  for (size_t c = 0; c < count; ++c) {
+    for (size_t m = 0; m < width; ++m)
+      weights[m * count + c] = floatFromBf16(stored[size_t(classes[c]) * width + m]);
+    for (size_t row = 0; row < rows; ++row) scores[row * count + c] = floatFromBf16(bias[classes[c]]);
+  }
+  multiplyAdd(states.data(), rows, width, weights.data(), count, scores.data());
+  return scores;
+}
+
 bool Aligner::align(const std::string &text, const std::string &language,
                     std::span<const float> ctc, std::span<const float> boundary,
                     std::vector<Word> &words) const {
@@ -317,31 +333,16 @@ bool Aligner::align(const std::string &text, const std::string &language,
     label = uint32_t(std::lower_bound(classes.begin(), classes.end(), label) - classes.begin());
   classes.push_back(blank_); // the last class of all
 
-  // Only these classes' logits, without the softmax: it would take the same
-  // from every path, as each has one class in every row.
-  const size_t width = config_.encoder.width, rows = ctc.size() / width, count = classes.size();
-  const auto &a = config_.alignment;
-  const std::string head = "aux_ctc.heads." + std::to_string(a.ctcLayer) + ".net.1.";
-  const auto *stored = reinterpret_cast<const uint16_t *>(
-      weights_.get(head + "weight", {a.vocabulary, width, 1}).bytes.data());
-  const auto *bias =
-      reinterpret_cast<const uint16_t *>(weights_.get(head + "bias", {a.vocabulary}).bytes.data());
-  std::vector<float> weights(width * count), scores(rows * count);
-  for (size_t c = 0; c < count; ++c) {
-    for (size_t m = 0; m < width; ++m)
-      weights[m * count + c] = floatFromBf16(stored[size_t(classes[c]) * width + m]);
-    for (size_t row = 0; row < rows; ++row) scores[row * count + c] = floatFromBf16(bias[classes[c]]);
-  }
-  multiplyAdd(ctc.data(), rows, width, weights.data(), count, scores.data());
+  const size_t count = classes.size();
+  const std::vector<float> scores = labelScores(ctc, classes);
 
   // For speech too fast for a row a label, each row counts as two.
   int step = kSubsampling;
   auto spans = alignLabels(scores, count, labels);
   if (spans.empty()) {
     std::vector<float> twice;
-    for (size_t row = 0; row < 2 * rows; ++row)
-      twice.insert(twice.end(), scores.begin() + long(row / 2 * count),
-                   scores.begin() + long((row / 2 + 1) * count));
+    for (auto row = scores.begin(); row != scores.end(); row += long(count))
+      for (int copy = 0; copy < 2; ++copy) twice.insert(twice.end(), row, row + long(count));
     spans = alignLabels(twice, count, labels);
     step /= 2;
   }

@@ -77,10 +77,10 @@ Dense makeDense(Gpu &gpu, const Safetensors &weights, std::initializer_list<std:
       const auto *from = reinterpret_cast<const uint16_t *>(view.bytes.data());
       auto *codes = static_cast<int8_t *>(result.weight.contents) + first * inputs;
       auto *scales = static_cast<float *>(result.scales.contents) + first;
-      constexpr size_t Block = 64;
-      dispatch_apply(outputsEach / Block, DISPATCH_APPLY_AUTO, ^(size_t block) {
+      constexpr size_t kBlock = 64;
+      dispatch_apply(outputsEach / kBlock, DISPATCH_APPLY_AUTO, ^(size_t block) {
         std::vector<float> row(inputs);
-        for (size_t n = block * Block; n < (block + 1) * Block; ++n)
+        for (size_t n = block * kBlock; n < (block + 1) * kBlock; ++n)
           scales[n] = quantize(from + n * inputs, inputs, row.data(), codes + n * inputs);
       });
     } else {

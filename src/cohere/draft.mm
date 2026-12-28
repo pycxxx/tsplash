@@ -1,8 +1,8 @@
 #include "cohere/draft.hpp"
 
-#include "params.h"
+#include "core/json.hpp"
 
-#import <Foundation/Foundation.h>
+#include "params.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -12,11 +12,7 @@ namespace tsplash::cohere {
 
 DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &target) {
   @autoreleasepool {
-    NSData *data = [NSData dataWithContentsOfFile:@(file.c_str())];
-    if (!data) throw std::runtime_error("cannot read " + file.string());
-    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if (![root isKindOfClass:[NSDictionary class]])
-      throw std::runtime_error("not JSON: " + file.string());
+    NSDictionary *root = readJson(file);
     const auto fail = [&](const std::string &what) {
       throw std::runtime_error("draft " + file.string() + ": " + what);
     };

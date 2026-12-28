@@ -1,18 +1,12 @@
 #include "cohere/tokenizer.hpp"
 
-#import <Foundation/Foundation.h>
+#include "cohere/pieces.hpp"
+#include "core/json.hpp"
 
 #include <stdexcept>
 
 namespace tsplash::cohere {
 namespace {
-
-constexpr std::string_view kSpace = "\xE2\x96\x81"; // ▁
-
-int byteOf(const std::string &piece) {
-  if (piece.size() != 6 || piece.compare(0, 3, "<0x") != 0 || piece[5] != '>') return -1;
-  return int(std::stoul(piece.substr(3, 2), nullptr, 16));
-}
 
 std::string strip(const std::string &text) {
   const char *spaces = " \t\n\r\f\v";
@@ -47,11 +41,8 @@ bool mostlyChineseOrJapanese(const std::string &text) {
 Tokenizer::Tokenizer(const std::filesystem::path &file, uint32_t vocabulary)
     : pieces_(vocabulary), special_(vocabulary) {
   @autoreleasepool {
-    NSData *data = [NSData dataWithContentsOfFile:@(file.c_str())];
-    if (!data) throw std::runtime_error("cannot read " + file.string());
-    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if (![root isKindOfClass:[NSDictionary class]] ||
-        ![root[@"model"][@"vocab"] isKindOfClass:[NSDictionary class]])
+    NSDictionary *root = readJson(file);
+    if (![root[@"model"][@"vocab"] isKindOfClass:[NSDictionary class]])
       throw std::runtime_error("not a tokenizer: " + file.string());
     const auto add = [&](NSString *piece, NSNumber *number, bool special) {
       const uint64_t token = number.unsignedLongLongValue;
@@ -91,15 +82,12 @@ std::string Tokenizer::decode(std::span<const uint32_t> tokens) const {
   };
   for (uint32_t token : tokens) {
     if (token >= pieces_.size() || special_[token]) continue;
-    std::string piece = pieces_[token];
-    if (const int byte = byteOf(piece); byte >= 0) {
-      bytes.push_back(char(byte));
+    if (const auto byte = byteOf(pieces_[token])) {
+      bytes.push_back(char(*byte));
       continue;
     }
     flush();
-    for (size_t at = 0; (at = piece.find(kSpace, at)) != std::string::npos; ++at)
-      piece.replace(at, kSpace.size(), " ");
-    text += piece;
+    text += withSpaces(pieces_[token]);
   }
   flush();
   return strip(text);

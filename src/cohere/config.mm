@@ -1,6 +1,6 @@
 #include "cohere/config.hpp"
 
-#import <Foundation/Foundation.h>
+#include "core/json.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -34,9 +34,7 @@ double ropeTheta(NSDictionary *from) {
 
 Config readConfig(const std::filesystem::path &file) {
   @autoreleasepool {
-    NSData *data = [NSData dataWithContentsOfFile:@(file.c_str())];
-    if (!data) throw std::runtime_error("cannot read " + file.string());
-    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSDictionary *root = readJson(file);
     NSDictionary *enc = root[@"encoder_config"], *dec = root[@"decoder_config"];
     if (![enc isKindOfClass:[NSDictionary class]] || ![dec isKindOfClass:[NSDictionary class]])
       throw std::runtime_error(file.string() + " has no encoder_config and decoder_config");

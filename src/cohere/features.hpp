@@ -2,6 +2,8 @@
 // The feature extractor of Cohere Transcribe 2, as Transformers'
 // CohereAsrFeatureExtractor computes it, its deterministic dither included.
 
+#include "core/wav.hpp"
+
 #include <cstdint>
 #include <span>
 #include <utility>
@@ -9,7 +11,6 @@
 
 namespace tsplash::cohere {
 
-inline constexpr uint32_t kSampleRate = 16000;
 inline constexpr uint32_t kHop = 160;
 inline constexpr uint32_t kMelBins = 128;
 inline constexpr uint32_t kMaxChunkSamples = 35 * kSampleRate;

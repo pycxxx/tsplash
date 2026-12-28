@@ -60,6 +60,11 @@ private:
   Convolution convolution(const std::string &name, uint32_t inputs, uint32_t outputs,
                           uint32_t taps, bool linear = false) const;
 
+  // The CTC head's logits [row][class] of these labels, without the softmax:
+  // it would take the same from every path, as each has one class in every row.
+  std::vector<float> labelScores(std::span<const float> states,
+                                 std::span<const uint32_t> classes) const;
+
   Config config_;
   Safetensors weights_; // stays mapped: the CTC head is read a class at a time
   Bpe text_, labels_;

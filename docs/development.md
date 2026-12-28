@@ -19,9 +19,8 @@ their starts and ends to 10 ms. They run on the CPU while the GPU decodes, so th
 is the same with and without them.
 
 On the 28 clips in `tests/samples.json`, in both styles, at least 98% of the starts and ends are the reference's to the
-hundredth of a second. Unlike Transformers, tsplash also times characters outside the tokenizer's vocabulary, such as 棄, which
-moves the words beside them.
-The last word before music or a long silence can end late.
+hundredth of a second. Unlike Transformers, tsplash also times characters outside the tokenizer's vocabulary, such as
+棄, which moves the words beside them. The last word before music or a long silence can end late.
 
 ## Weights
 
@@ -52,7 +51,7 @@ and the draft's context and pass against its `parity.safetensors`.
 | --- | --- |
 | `src/asr_model.hpp` | The interface a model implements; `asr_model.mm` picks one by `model_type` |
 | `src/cohere/` | Cohere Transcribe 2: features, encoder, decoder, draft, tokenizer, word times |
-| `src/core/` | Metal, safetensors and audio files |
+| `src/core/` | Metal, and safetensors, JSON and audio files |
 | `kernels/` | Metal kernels; `kernels/splash/` holds those copied from Splash |
 
 ## Sources and licence

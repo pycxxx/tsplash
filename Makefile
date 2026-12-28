@@ -12,8 +12,8 @@ CXX := xcrun clang++
 BUILD := build
 MACOS := 26.4
 
-CXXFLAGS := -std=c++20 -DACCELERATE_NEW_LAPACK -O2 -g -fobjc-arc -Wall -Wextra -Werror -mmacosx-version-min=$(MACOS) \
-  -Isrc -Ikernels
+CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -Wall -Wextra -Wshadow -Werror \
+  -mmacosx-version-min=$(MACOS) -DACCELERATE_NEW_LAPACK -Isrc -Ikernels
 FRAMEWORKS := -framework Metal -framework Foundation -framework Accelerate \
   -framework AudioToolbox -framework CoreFoundation
 

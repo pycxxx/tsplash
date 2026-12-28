@@ -16,13 +16,13 @@ std::vector<float> readAudio(const std::filesystem::path &file) {
     AudioStreamBasicDescription source{};
     UInt32 size = sizeof(source);
     ExtAudioFileGetProperty(audio, kExtAudioFileProperty_FileDataFormat, &size, &source);
-    const bool exact = source.mFormatID == kAudioFormatLinearPCM && source.mSampleRate == 16000 &&
+    const bool exact = source.mFormatID == kAudioFormatLinearPCM && source.mSampleRate == kSampleRate &&
                        source.mChannelsPerFrame == 1 && source.mBitsPerChannel == 16;
     // Channels are averaged here: Core Audio would keep only the first of them.
     const UInt32 channels = source.mChannelsPerFrame;
     AudioStreamBasicDescription client{};
     client.mFormatID = kAudioFormatLinearPCM;
-    client.mSampleRate = 16000;
+    client.mSampleRate = kSampleRate;
     client.mChannelsPerFrame = channels;
     client.mFramesPerPacket = 1;
     client.mBitsPerChannel = exact ? 16 : 32;

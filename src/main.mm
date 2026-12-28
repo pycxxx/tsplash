@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "warning: %s has %u parts whose words could not be timed\n",
                          file.c_str(), results[i].untimedChunks);
           if (asJson)
-            std::puts(json(file, results[i], timing, double(group[i].size()) / 16000,
+            std::puts(json(file, results[i], timing, double(group[i].size()) / kSampleRate,
                            options.timestamps)
                           .c_str());
           else if (n == 0 && files.size() > 1)
