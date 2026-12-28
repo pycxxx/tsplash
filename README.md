@@ -5,10 +5,11 @@ Fast speech recognition on Apple silicon. tsplash runs
 **3 to 4 times as fast as transcribe.cpp** and **2.4 to 3.6 times as fast as mlx-audio**.
 
 - 14 languages, detected automatically: ar de el en es fr it ja ko nl pl pt vi zh
+- Word timestamps and subtitles
 - Recordings of any length, in any audio format macOS can read
 - Optional draft models that make it faster without changing the transcript
 
-Word timestamps and speaker labels are not implemented.
+Speaker labels are not implemented.
 
 ## Install
 
@@ -37,7 +38,9 @@ tsplash --model nano --draft nano-draft recording.mp3
 | --- | --- |
 | `--language en` | Set the language instead of detecting it |
 | `--clean` | Ask the model to leave out fillers and repetitions |
-| `--json` | Print tokens and timing too |
+| `--with-timestamps` | Time each word (each token, mostly a character, in Chinese and Japanese); needs `--format=json` |
+| `--format=srt` | Print subtitles |
+| `--format=json` | Print tokens and timing too |
 
 `tsplash --help` lists the rest.
 

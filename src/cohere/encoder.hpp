@@ -10,6 +10,8 @@
 
 #include "params.h"
 
+#include <span>
+
 namespace tsplash::cohere {
 
 inline constexpr uint32_t kMaxEncoderRows = (kMaxFrames + 7) / 8;
@@ -26,9 +28,13 @@ public:
   Encoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format);
   // Records one chunk's pass. The features must have been written to
   // `features` [frames][128]; keys and values go to the slices, by layer, head
-  // and row.
+  // and row. `taps` receive the fp32 rows after these layers.
+  struct Tap {
+    uint32_t layer;
+    Slice rows;
+  };
   void record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint32_t frames, Slice keys,
-              Slice values);
+              Slice values, std::span<const Tap> taps = {});
 
 private:
   struct Layer {

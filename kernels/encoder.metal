@@ -34,6 +34,15 @@ kernel void rms_norm(device const float4 *x [[buffer(0)]],
     out[i] = bfloat4(in[i] * inverse * float4(weight[i]));
 }
 
+// Keeps the residual stream for the timestamp heads. Grid {width / 4, rows}.
+kernel void copy_rows(device const float4 *input [[buffer(0)]],
+                      device float4 *output [[buffer(1)]],
+                      constant CopyParams &params [[buffer(2)]],
+                      uint2 at [[thread_position_in_grid]]) {
+  const ulong i = ulong(at.y) * params.quads + at.x;
+  output[i] = input[i];
+}
+
 // ---------------------------------------------------------------------------
 // Dense projections. output[r][n] = f(sum_k input[r][k] weight[n][k] + bias[n]).
 // Grid {outputs / 64, ceil(rows / 64)} of 128 threads. Int8 weights have a scale

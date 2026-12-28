@@ -8,6 +8,8 @@
 //    difference; fails with fewer identical ones than --min-exact (BF16: 54 of
 //    56, int8: 52) or a character error rate above --max-cer (0.05, 0.4: an abbreviation
 //    spelled out, which int8 may do, is 0.1).
+//    Where the transcript is the same, its words' times too: at least 98% to
+//    the hundredth of a second and 99% to two.
 // 2. Audio longer than 35 s against Transformers (tests/data/long.json):
 //    identical in BF16, up to 2% of the characters different in int8.
 // 3. The same tokens at every batch size and, with a draft, speculatively.
@@ -18,6 +20,7 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -55,13 +58,14 @@ struct Clip {
   std::string id, language;
   std::vector<float> audio;
   std::map<bool, std::string> want; // by clean
+  std::map<bool, std::vector<Word>> words;
 };
 
 using Tokens = std::vector<std::vector<uint32_t>>;
 
 // Every clip in both styles, verbatim first.
 std::vector<Transcript> transcribe(AsrModel &engine, const std::vector<Clip> &clips,
-                                   uint32_t batch, Timing &sum) {
+                                   uint32_t batch, Timing &sum, bool timestamps = false) {
   std::vector<Transcript> all;
   for (bool clean : {false, true})
     for (size_t at = 0, end; at < clips.size(); at = end) { // clips of a language together
@@ -70,7 +74,9 @@ std::vector<Transcript> transcribe(AsrModel &engine, const std::vector<Clip> &cl
         group.push_back(clips[end].audio);
       Timing timing;
       auto results = engine.transcribe(
-          group, {.language = clips[at].language, .clean = clean, .batch = batch}, &timing);
+          group,
+          {.language = clips[at].language, .clean = clean, .batch = batch, .timestamps = timestamps},
+          &timing);
       std::move(results.begin(), results.end(), std::back_inserter(all));
       sum.passes += timing.passes;
       sum.draftedTokens += timing.draftedTokens;
@@ -128,13 +134,18 @@ int run(int argc, char **argv) {
     clip.audio = readAudio(model / "tests" / [sample[@"audio"] UTF8String]);
     clip.want[false] = [sample[@"outputs"][@"verbatim"][@"transcript"] UTF8String];
     clip.want[true] = [sample[@"outputs"][@"clean"][@"transcript"] UTF8String];
+    for (bool clean : {false, true})
+      for (NSArray *word in sample[@"outputs"][clean ? @"clean" : @"verbatim"][@"words"])
+        clip.words[clean].push_back(
+            {[word[0] UTF8String], [word[1] doubleValue], [word[2] doubleValue]});
     clips.push_back(std::move(clip));
   }
   std::stable_sort(clips.begin(), clips.end(),
                    [](const Clip &a, const Clip &b) { return a.language < b.language; });
   auto engine = loadAsrModel(model, load);
   Timing timing;
-  const auto results = transcribe(*engine, clips, 8, timing);
+  const auto results = transcribe(*engine, clips, 8, timing, true);
+  size_t times = 0, sameTimes = 0, nearTimes = 0, lost = 0;
   size_t exact = 0, errors = 0, characters = 0;
   for (size_t i = 0; i < results.size(); ++i) {
     const Clip &clip = clips[i % clips.size()];
@@ -145,6 +156,32 @@ int run(int argc, char **argv) {
     characters += a.size();
     errors += wrong;
     exact += got == want;
+    if (got == want) {
+      // Transformers leaves out characters that its tokenizer splits into
+      // bytes, and gives their time to the words around them: not compared.
+      const auto &mine = results[i].words;
+      std::vector<const Word *> theirs(mine.size());
+      size_t at = 0;
+      for (const Word &word : clip.words.at(clean)) {
+        while (at < mine.size() && mine[at].text != word.text) ++at;
+        if (at == mine.size()) {
+          ++lost;
+          break;
+        }
+        theirs[at++] = &word;
+      }
+      for (size_t w = 0; w < mine.size(); ++w) {
+        bool compared = true;
+        for (size_t n = w - std::min<size_t>(w, 2); n < std::min(mine.size(), w + 3); ++n)
+          compared &= theirs[n] != nullptr;
+        if (!compared) continue;
+        for (double off : {mine[w].start - theirs[w]->start, mine[w].end - theirs[w]->end}) {
+          ++times;
+          sameTimes += std::fabs(off) < 0.005;
+          nearTimes += std::fabs(off) < 0.025;
+        }
+      }
+    }
     if (got != want)
       std::printf("     %s %s, %zu character edits\n       want %s\n       got  %s\n",
                   clip.id.c_str(), clean ? "clean" : "verbatim", wrong, want.c_str(), got.c_str());
@@ -157,6 +194,11 @@ int run(int argc, char **argv) {
                 exact, results.size(), cer, errors, characters);
   check(exact >= minExact.value_or(int8 ? 52 : 54) && cer <= maxCer.value_or(int8 ? 0.4 : 0.05), line);
 
+  std::snprintf(line, sizeof line, "%zu word times: %.2f%% Transformers', %.2f%% within 0.02 s",
+                times, 100.0 * double(sameTimes) / double(times),
+                100.0 * double(nearTimes) / double(times));
+  check(!lost && times > 2500 && sameTimes * 100 >= times * 98 && nearTimes * 100 >= times * 99, line);
+
   const int layers =
       [readJson(model / "config.json")[@"decoder_config"][@"num_hidden_layers"] intValue];
   for (NSDictionary *item in readJson("tests/data/long.json")[@(layers).stringValue]) {
@@ -167,7 +209,17 @@ int run(int argc, char **argv) {
           audio.insert(audio.end(), clip.audio.begin(), clip.audio.end());
     const std::span<const float> view(audio);
     const std::string language = [item[@"language"] UTF8String];
-    const auto got = engine->transcribe({&view, 1}, {.language = language}, nullptr);
+    const auto got =
+        engine->transcribe({&view, 1}, {.language = language, .timestamps = true}, nullptr);
+    bool ordered = got[0].words.size() > 50 && !got[0].untimedChunks;
+    double before = 0;
+    for (const Word &word : got[0].words) {
+      ordered &= word.start >= before && word.end > word.start;
+      before = word.end;
+    }
+    check(ordered && before <= double(audio.size()) / 16000 + 0.01 &&
+              before > double(audio.size()) / 16000 - 10,
+          "its words are timed in order to the end");
     const std::string want = [item[@"text"] UTF8String];
     // The one place where Transformers all but tosses a coin: Nano's two best
     // tokens are 0.0018 logits apart (the median token's, 9.4).

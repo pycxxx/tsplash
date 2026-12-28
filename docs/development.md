@@ -11,6 +11,18 @@ make install            # to PREFIX/bin, /usr/local by default
 make dist               # the package for a release
 ```
 
+## Word timestamps
+
+The checkpoints hold two small heads that read the encoder's hidden states, and tsplash aligns with them as Transformers'
+`align_word_timestamps` does, a chunk at a time: the first places the transcript's words on 80 ms rows, the second moves
+their starts and ends to 10 ms. They run on the CPU while the GPU decodes, so they add about 1 ms a recording. The text
+is the same with and without them.
+
+On the 28 clips in `tests/samples.json`, in both styles, at least 98% of the starts and ends are the reference's to the
+hundredth of a second. Unlike Transformers, tsplash also times characters outside the tokenizer's vocabulary, such as 棄, which
+moves the words beside them.
+The last word before music or a long silence can end late; subtitles show no word for more than 2 s.
+
 ## Weights
 
 The weights are quantised to int8 at load, the encoder's with a scale per output and
@@ -39,7 +51,7 @@ and the draft's context and pass against its `parity.safetensors`.
 | Path | Contents |
 | --- | --- |
 | `src/asr_model.hpp` | The interface a model implements; `asr_model.mm` picks one by `model_type` |
-| `src/cohere/` | Cohere Transcribe 2: features, encoder, decoder, draft, tokenizer |
+| `src/cohere/` | Cohere Transcribe 2: features, encoder, decoder, draft, tokenizer, word times |
 | `src/core/` | Metal, safetensors and audio files |
 | `kernels/` | Metal kernels; `kernels/splash/` holds those copied from Splash |
 

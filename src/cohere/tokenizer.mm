@@ -105,6 +105,10 @@ std::string Tokenizer::decode(std::span<const uint32_t> tokens) const {
   return strip(text);
 }
 
+bool writtenWithoutSpaces(const std::string &text, const std::string &language) {
+  return language.empty() ? mostlyChineseOrJapanese(text) : language == "zh" || language == "ja";
+}
+
 std::string joinChunks(const std::vector<std::string> &texts, const std::string &language) {
   std::string spaced, joined;
   for (const std::string &text : texts) {
@@ -113,9 +117,7 @@ std::string joinChunks(const std::vector<std::string> &texts, const std::string 
     spaced += text;
     joined += text;
   }
-  const bool tight = language.empty() ? mostlyChineseOrJapanese(joined)
-                                      : language == "zh" || language == "ja";
-  return tight ? joined : spaced;
+  return writtenWithoutSpaces(joined, language) ? joined : spaced;
 }
 
 } // namespace tsplash::cohere

@@ -27,6 +27,10 @@ struct NormParams {
   float eps;
 };
 
+struct CopyParams {
+  uint32_t quads; // a row
+};
+
 struct LinearParams {
   uint32_t rows;
   uint32_t inputs;
