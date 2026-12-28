@@ -193,23 +193,8 @@ bench/compare.py --model DIR --draft DIR --audio en:dots.wav --audio zh:zh-long.
 
 ## Accuracy
 
-Against the transcripts that the checkpoints ship (`tests/samples.json`:
-Transformers in FP32, 28 FLEURS clips in both styles):
-
-| Model | Weights | Identical | Character error rate |
-| --- | --- | ---: | ---: |
-| 2B | int8 | 54 of 56 | 0.206% |
-| 2B | BF16 | 54 of 56 | 0.020% |
-| Nano | int8 | 55 of 56 | 0.010% |
-| Nano | BF16 | 55 of 56 | 0.010% |
-
-In int8 the 2B differs in one Polish clip, in both styles: it spells out an
-abbreviation (*p.n.e.*, BC). The other differences are single characters or words, where
-Transformers itself is least decided.
-
-A few clips say little about int8, so also against human transcripts: 533 clips of the
-FLEURS test split in 14 languages, 1.7 hours, without case and punctuation. Word
-errors leave out Chinese, Japanese and Korean:
+Against human transcripts: 533 clips of the FLEURS test split in 14 languages, 1.7 hours, without case and punctuation.
+Lower is better. Word errors leave out Chinese, Japanese and Korean:
 
 | Model | Weights | Word error rate | Character error rate |
 | --- | --- | ---: | ---: |
