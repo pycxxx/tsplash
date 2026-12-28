@@ -53,7 +53,9 @@ public:
     Timing sum;
     std::vector<Transcript> results(recordings.size());
     std::vector<std::vector<std::string>> texts(recordings.size());
-    const size_t batch = std::clamp<size_t>(options.batch, 1, 64);
+    const size_t batch = batchFor(std::min(chunks.size(), std::clamp<size_t>(options.batch, 1, 64)),
+                                  options.timestamps);
+    sum.batch = uint32_t(batch);
     for (size_t at = 0; at < chunks.size(); at += batch) {
       const std::span group(chunks.data() + at, std::min(batch, chunks.size() - at));
       reserve(group.size(), options.timestamps);
@@ -120,15 +122,28 @@ private:
     return chunks;
   }
 
+  // As many jobs at a time as wanted, or as half of the available memory has
+  // room for. The transcripts do not depend on it.
+  size_t batchFor(size_t wanted, bool timestamps) {
+    if (wanted <= decoder_.reserved()) return wanted;
+    const uint64_t each =
+        decoder_.streamBytes() + featureBytes() + (timestamps ? 2 * rowBytes() : 0);
+    // Reserving more drops the decoder's buffers first.
+    const uint64_t room = gpu_.available() / 2 + decoder_.reserved() * decoder_.streamBytes();
+    return std::clamp<size_t>(room / each, std::max(decoder_.reserved(), 1U), wanted);
+  }
+
+  uint64_t featureBytes() const { return uint64_t(kMaxFrames) * kMelBins * 4; }
+  uint64_t rowBytes() const { return uint64_t(kEncoderCapacity) * config_.encoder.width * 4; }
+
   void reserve(size_t jobs, bool timestamps) {
     decoder_.reserve(uint32_t(jobs));
     if (slots_.size() < jobs) slots_.resize(jobs);
-    const uint64_t rowBytes = uint64_t(kEncoderCapacity) * config_.encoder.width * 4;
     for (Slot &slot : std::span(slots_.data(), jobs)) {
-      if (!slot.features) slot.features = gpu_.buffer(uint64_t(kMaxFrames) * kMelBins * 4);
+      if (!slot.features) slot.features = gpu_.buffer(featureBytes());
       if (!timestamps || slot.ctcRows) continue;
-      slot.ctcRows = gpu_.buffer(rowBytes);
-      slot.boundaryRows = gpu_.buffer(rowBytes);
+      slot.ctcRows = gpu_.buffer(rowBytes());
+      slot.boundaryRows = gpu_.buffer(rowBytes());
     }
   }
 

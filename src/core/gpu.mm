@@ -1,9 +1,11 @@
 #include "core/gpu.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
+#include <mach/mach.h>
 #include <stdexcept>
 
 namespace tsplash {
@@ -40,8 +42,24 @@ id<MTLBuffer> Gpu::buffer(uint64_t bytes) {
                                               options:MTLResourceStorageModeShared];
   if (!buffer)
     throw std::runtime_error("cannot allocate " + std::to_string(bytes) + " bytes of GPU memory");
-  allocated_ += bytes;
   return buffer;
+}
+
+uint64_t Gpu::available() const {
+  if (const char *set = std::getenv("TSPLASH_FREE_MEMORY")) return std::strtoull(set, nullptr, 10);
+  const uint64_t most = device_.recommendedMaxWorkingSetSize, used = device_.currentAllocatedSize;
+  const uint64_t left = most > used ? most - used : 0;
+  vm_statistics64_data_t pages;
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  const mach_port_t host = mach_host_self();
+  const kern_return_t result =
+      host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&pages), &count);
+  mach_port_deallocate(mach_task_self(), host);
+  if (result != KERN_SUCCESS) return left;
+  // Besides the free pages, those of files, which can be read again, and those marked as droppable.
+  const uint64_t free =
+      uint64_t(pages.free_count) + pages.external_page_count + pages.purgeable_count;
+  return std::min(left, free * vm_kernel_page_size);
 }
 
 id<MTLBuffer> Gpu::buffer(const void *data, uint64_t bytes) {

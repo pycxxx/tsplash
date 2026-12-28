@@ -35,7 +35,10 @@ public:
   id<MTLComputePipelineState> pipeline(const std::string &name,
                                        std::initializer_list<std::pair<int, int>> constants = {});
   id<MTLCommandBuffer> commands();
-  uint64_t allocated() const { return allocated_; }
+  // Bytes that new buffers can take without pushing the Mac into swapping: what
+  // is free or can be dropped, within Metal's limit for a process. The
+  // environment variable TSPLASH_FREE_MEMORY sets it, in bytes, for tests.
+  uint64_t available() const;
 
 private:
   id<MTLDevice> device_;
@@ -43,7 +46,6 @@ private:
   id<MTLCommandQueue> queue_;
   std::vector<id<MTLLibrary>> libraries_;
   std::map<std::string, id<MTLComputePipelineState>> pipelines_;
-  uint64_t allocated_ = 0;
 };
 
 // Dispatches in order, each after all of the earlier ones unless `overlap`.

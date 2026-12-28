@@ -133,40 +133,54 @@ uint32_t Decoder::cacheLayers() const {
   return uint32_t(layers_.size() + (draft_ ? draft_->layers.size() : 0));
 }
 
-void Decoder::reserve(uint32_t streams) {
-  if (streams <= streams_) return;
-  streams_ = streams;
+std::vector<Decoder::StreamBuffer> Decoder::streamBuffers() {
   const auto &d = config_;
   const uint64_t self = uint64_t(cacheLayers()) * d.kvHeads * kCachePositions * d.headDim * 4;
   const uint64_t cross = uint64_t(d.layers) * d.heads * d.crossRows * d.headDim * 2;
-  selfKeys_ = gpu_.buffer(self * streams);
-  selfValues_ = gpu_.buffer(self * streams);
-  crossKeys_ = gpu_.buffer(cross * streams);
-  crossValues_ = gpu_.buffer(cross * streams);
-  const uint32_t proposals = draft_ ? draft_->proposals : 0;
   // Whole tiles of 8 rows, for the projections.
-  const uint64_t rows = (uint64_t(streams) * std::max(kPromptRows, 1 + proposals) + 7) / 8 * 8;
-  x_ = gpu_.buffer(rows * d.width * 4);
-  qkv_ = gpu_.buffer(rows * (d.heads + 2 * d.kvHeads) * d.headDim * 4);
-  mixed_ = gpu_.buffer(rows * d.width * 4);
-  inner_ = gpu_.buffer(rows * d.inner * 4);
-  hidden_ = gpu_.buffer(rows * d.width * 4);
-  candidates_ = gpu_.buffer(rows * d.vocabulary / argmaxColumns(head_) * 8);
-  table_ = gpu_.buffer(rows * sizeof(DecoderRow));
-  tokens_ = gpu_.buffer(rows * 4);
-  outputs_ = gpu_.buffer(uint64_t(streams) * kMaxPositions * 4);
-  ended_ = gpu_.buffer(uint64_t(streams) * 4);
-  counts_ = gpu_.buffer(uint64_t(streams) * sizeof(StreamCounts));
-  dispatches_ = gpu_.buffer(uint64_t(2) * kMaxDispatches * 12);
-  if (draft_) {
-    fused_ = gpu_.buffer(rows * d.width * 4);
-    convolved_ = gpu_.buffer(rows * d.width * 4);
-    dynamic_ = gpu_.buffer(rows * d.width * 4 / TS_CONV_GROUP * 4);
-    draftHidden_ = gpu_.buffer(rows * d.width * 4);
-    logits_ = gpu_.buffer(rows * d.vocabulary * 4);
-    gates_ = gpu_.buffer(rows * draft_->config.rank * 4);
-    top_ = gpu_.buffer(rows * draft_->config.candidates * 8);
-  }
+  const uint64_t rows = (std::max(kPromptRows, 1 + (draft_ ? draft_->proposals : 0)) + 7) / 8 * 8;
+  std::vector<StreamBuffer> buffers = {
+      {&selfKeys_, self},
+      {&selfValues_, self},
+      {&crossKeys_, cross},
+      {&crossValues_, cross},
+      {&x_, rows * d.width * 4},
+      {&qkv_, rows * (d.heads + 2 * d.kvHeads) * d.headDim * 4},
+      {&mixed_, rows * d.width * 4},
+      {&inner_, rows * d.inner * 4},
+      {&hidden_, rows * d.width * 4},
+      {&candidates_, rows * d.vocabulary / argmaxColumns(head_) * 8},
+      {&table_, rows * sizeof(DecoderRow)},
+      {&tokens_, rows * 4},
+      {&outputs_, uint64_t(kMaxPositions) * 4},
+      {&ended_, 4},
+      {&counts_, sizeof(StreamCounts)},
+  };
+  if (draft_)
+    buffers.insert(buffers.end(), {{&fused_, rows * d.width * 4},
+                                   {&convolved_, rows * d.width * 4},
+                                   {&dynamic_, rows * d.width * 4 / TS_CONV_GROUP * 4},
+                                   {&draftHidden_, rows * d.width * 4},
+                                   {&logits_, rows * d.vocabulary * 4},
+                                   {&gates_, rows * draft_->config.rank * 4},
+                                   {&top_, rows * draft_->config.candidates * 8}});
+  return buffers;
+}
+
+uint64_t Decoder::streamBytes() {
+  uint64_t bytes = 0;
+  for (const StreamBuffer &each : streamBuffers()) bytes += each.bytes;
+  return bytes;
+}
+
+void Decoder::reserve(uint32_t streams) {
+  if (streams <= streams_) return;
+  const std::vector<StreamBuffer> buffers = streamBuffers();
+  for (const StreamBuffer &each : buffers) *each.buffer = nil; // before the larger ones
+  streams_ = 0;
+  for (const StreamBuffer &each : buffers) *each.buffer = gpu_.buffer(each.bytes * streams);
+  if (!dispatches_) dispatches_ = gpu_.buffer(uint64_t(2) * kMaxDispatches * 12);
+  streams_ = streams;
 }
 
 Slice Decoder::crossKeys(uint32_t stream) const {

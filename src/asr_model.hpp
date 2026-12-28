@@ -22,7 +22,7 @@ struct LoadOptions {
 struct TranscribeOptions {
   std::string language;    // empty: the model detects it
   bool clean = false;      // leave out fillers and repetitions
-  uint32_t batch = 8;      // chunks decoded together
+  uint32_t batch = 8;      // chunks decoded together, fewer if memory is short
   bool timestamps = false; // time each word
 };
 
@@ -30,6 +30,7 @@ struct TranscribeOptions {
 // what is left of timing the words after decoding.
 struct Timing {
   double features = 0, encoder = 0, decoder = 0, alignment = 0, total = 0;
+  uint32_t batch = 0;          // the most chunks decoded together
   uint32_t passes = 0;         // over the target, summed over the chunks
   uint32_t draftedTokens = 0;  // proposed by the draft
   uint32_t acceptedTokens = 0; // of those, kept

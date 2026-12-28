@@ -37,6 +37,8 @@ public:
 
   // Makes room for this many streams. Drops the cached keys and values.
   void reserve(uint32_t streams);
+  uint32_t reserved() const { return streams_; }
+  uint64_t streamBytes(); // that a stream takes
   Slice crossKeys(uint32_t stream) const;
   Slice crossValues(uint32_t stream) const;
 
@@ -73,6 +75,11 @@ private:
   Layer loadLayer(const Safetensors &weights, const std::string &prefix, uint32_t cache,
                   bool norms);
   uint32_t cacheLayers() const;
+  struct StreamBuffer {
+    id<MTLBuffer> __strong *buffer;
+    uint64_t bytes; // a stream
+  };
+  std::vector<StreamBuffer> streamBuffers();
   void recordSelfAttention(Recorder &recorder, const Layer &layer, id<MTLBuffer> input,
                            uint32_t rows, uint32_t run, id<MTLBuffer> table, bool wholeRun,
                            bool overlap = false);

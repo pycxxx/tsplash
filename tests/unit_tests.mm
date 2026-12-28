@@ -142,6 +142,7 @@ void testFiles(const std::filesystem::path &directory) {
 // every number of rows and every place in a tile.
 void testProjections() {
   Gpu gpu;
+  check(gpu.available() > 0, "some memory is free");
   std::mt19937 random(1);
   std::normal_distribution<float> normal;
   constexpr uint32_t I = 192, O = 256, kRows = 19, kPadded = 24;

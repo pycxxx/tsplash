@@ -22,7 +22,8 @@ constexpr const char *kUsage = R"(usage: tsplash --model DIR [options] AUDIO...
   --draft DIR          decode speculatively with this draft
   --draft-tokens N     tokens the draft proposes at a time
   --weights FORMAT     int8 (default), or bf16 as in the checkpoint
-  --batch N            audio chunks decoded together, 1 to 64 (default 8)
+  --batch N            audio chunks decoded together, 1 to 64 (default 8);
+                       fewer if memory is short
   --json               one JSON object a file, with tokens and timing
   --with-timestamps    time each word, in Chinese and Japanese each token
                        (with --json)
@@ -47,6 +48,7 @@ std::string json(const std::string &file, const Transcript &result, const Timing
       @"encoder_ms" : rounded(timing.encoder),
       @"decoder_ms" : rounded(timing.decoder),
       @"total_ms" : rounded(timing.total),
+      @"batch" : @(timing.batch),
       @"passes" : @(timing.passes),
       @"drafted" : @(timing.draftedTokens),
       @"accepted" : @(timing.acceptedTokens),

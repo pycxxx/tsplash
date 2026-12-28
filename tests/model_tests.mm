@@ -16,6 +16,7 @@
 
 #include "asr_model.hpp"
 #include "core/audio.hpp"
+#include "core/json.hpp"
 
 #import <Foundation/Foundation.h>
 
@@ -80,6 +81,7 @@ std::vector<Transcript> transcribe(AsrModel &engine, const std::vector<Clip> &cl
                                         .timestamps = timestamps},
                                        &timing);
       std::move(results.begin(), results.end(), std::back_inserter(all));
+      sum.batch = std::max(sum.batch, timing.batch);
       sum.passes += timing.passes;
       sum.draftedTokens += timing.draftedTokens;
       sum.acceptedTokens += timing.acceptedTokens;
@@ -91,14 +93,6 @@ Tokens tokensOf(const std::vector<Transcript> &transcripts) {
   Tokens tokens;
   for (const Transcript &t : transcripts) tokens.push_back(t.tokens);
   return tokens;
-}
-
-NSDictionary *readJson(const std::filesystem::path &file) {
-  NSData *data = [NSData dataWithContentsOfFile:@(file.c_str())];
-  NSDictionary *root =
-      data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-  if (!root) throw std::runtime_error("cannot read " + file.string());
-  return root;
 }
 
 int run(int argc, char **argv) {
@@ -250,6 +244,14 @@ int run(int argc, char **argv) {
   }
 
   const Tokens tokens = tokensOf(results);
+  { // instead of a language's two clips together
+    setenv("TSPLASH_FREE_MEMORY", "0", 1);
+    Timing alone;
+    const auto small = loadAsrModel(model, load);
+    const bool same = tokensOf(transcribe(*small, clips, 8, alone, true)) == tokens;
+    unsetenv("TSPLASH_FREE_MEMORY");
+    check(same && alone.batch == 1, "the same tokens one at a time when memory is short");
+  }
   for (uint32_t batch : {1U, 3U, 28U})
     check(tokensOf(transcribe(*engine, clips, batch, timing)) == tokens,
           "the same tokens at batch " + std::to_string(batch));
