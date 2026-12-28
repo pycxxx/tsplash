@@ -7,7 +7,6 @@
 #include "cohere/matvec.hpp"
 #include "cohere/tokenizer.hpp"
 #include "core/safetensors.hpp"
-#include "core/srt.hpp"
 
 #import <Foundation/Foundation.h>
 
@@ -365,27 +364,6 @@ void testAlignment() {
         "no boundaries where the words do not fit");
 }
 
-void testSubtitles() {
-  Transcript t;
-  t.text = "One, two. \"Three\" four";
-  t.words = {{"One,", 0, 0.5}, {"two.", 0.5, 1}, {"\"Three\"", 1, 1.5}, {"four", 3661.25, 3670}};
-  check(srt(t) == "1\n00:00:00,000 --> 00:00:01,000\nOne, two.\n\n"
-                  "2\n00:00:01,000 --> 00:00:01,500\n\"Three\"\n\n"
-                  "3\n01:01:01,250 --> 01:01:03,250\nfour\n\n",
-        "subtitles break at sentences and pauses");
-  t = {};
-  double at = 0;
-  for (const char *c : {"我", "们", "今", "天", "在", "航", "空", "公", "司", "工", "作", "的", "时",
-                        "候", "认", "识", "了", "很", "多", "朋", "友", "和", "同", "事"}) {
-    t.text += c;
-    t.words.push_back({c, at, at + 0.2});
-    at += 0.2;
-  }
-  const std::string got = srt(t);
-  check(got.find("\n\n2\n") != got.npos && got.find("\n\n3\n") == got.npos,
-        "a long Chinese line is halved");
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -405,7 +383,6 @@ int main(int argc, char **argv) {
     std::filesystem::remove_all(directory);
     testProjections();
     testAlignment();
-    testSubtitles();
     std::printf("%d failed\n", failures);
     return failures != 0;
   }

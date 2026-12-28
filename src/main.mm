@@ -1,5 +1,4 @@
 #include "asr_model.hpp"
-#include "core/srt.hpp"
 #include "core/wav.hpp"
 
 #import <Foundation/Foundation.h>
@@ -8,8 +7,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <optional>
-#include <utility>
 
 using namespace tsplash;
 
@@ -26,11 +23,10 @@ constexpr const char *kUsage = R"(usage: tsplash --model DIR [options] AUDIO...
   --draft-tokens N     tokens the draft proposes at a time
   --weights FORMAT     int8 (default), or bf16 as in the checkpoint
   --batch N            audio chunks decoded together, 1 to 64 (default 8)
-  --format FORMAT      text (default); json, an object a file with tokens and
-                       timing; or srt, subtitles of one file
+  --json               one JSON object a file, with tokens and timing
   --with-timestamps    time each word, in Chinese and Japanese each token
-                       (with --format=json; srt always does)
-  --repeat N           transcribe N times and report each (with --format=json)
+                       (with --json)
+  --repeat N           transcribe N times and report each (with --json)
   --separately         transcribe one file at a time
   --version            print the version
 )";
@@ -85,22 +81,13 @@ int main(int argc, char **argv) {
   std::string model;
   LoadOptions load;
   TranscribeOptions options;
-  std::string format = "text";
-  bool separately = false;
+  bool asJson = false, separately = false;
   int repeat = 1;
   std::vector<std::string> files;
   try {
     for (int i = 1; i < argc; ++i) {
-      // --option VALUE or --option=VALUE
-      std::string argument = argv[i];
-      std::optional<std::string> attached;
-      if (const size_t equals = argument.find('=');
-          argument.starts_with("--") && equals != std::string::npos) {
-        attached = argument.substr(equals + 1);
-        argument.resize(equals);
-      }
+      const std::string argument = argv[i];
       const auto value = [&]() -> std::string {
-        if (attached) return *std::exchange(attached, std::nullopt);
         if (++i >= argc) throw std::invalid_argument(argument + " needs a value");
         return argv[i];
       };
@@ -142,11 +129,7 @@ int main(int argc, char **argv) {
       } else if (argument == "--repeat") {
         repeat = int(number(1, 1000));
       } else if (argument == "--json") {
-        format = "json"; // 0.1.0's name for --format=json
-      } else if (argument == "--format") {
-        format = value();
-        if (format != "text" && format != "json" && format != "srt")
-          throw std::invalid_argument("--format takes text, json or srt");
+        asJson = true;
       } else if (argument == "--with-timestamps") {
         options.timestamps = true;
       } else if (argument == "--separately") {
@@ -156,17 +139,13 @@ int main(int argc, char **argv) {
       } else {
         files.push_back(argument);
       }
-      if (attached) throw std::invalid_argument(argument + " takes no value");
     }
     if (model.empty() || files.empty()) {
       std::fputs(kUsage, stderr);
       return 2;
     }
-    if (format == "text" && options.timestamps)
-      throw std::invalid_argument("--with-timestamps needs --format=json or --format=srt");
-    if (format == "srt" && files.size() > 1)
-      throw std::invalid_argument("--format=srt takes one file");
-    options.timestamps |= format == "srt";
+    if (options.timestamps && !asJson)
+      throw std::invalid_argument("--with-timestamps needs --json");
     std::vector<std::vector<float>> audio;
     for (const std::string &file : files) audio.push_back(readAudio(file));
     const auto engine = loadAsrModel(model, load);
@@ -184,12 +163,10 @@ int main(int argc, char **argv) {
           if (results[i].untimedChunks)
             std::fprintf(stderr, "warning: %s has %u parts whose words could not be timed\n",
                          file.c_str(), results[i].untimedChunks);
-          if (format == "json")
+          if (asJson)
             std::puts(json(file, results[i], timing, double(group[i].size()) / 16000,
                            options.timestamps)
                           .c_str());
-          else if (format == "srt" && n == 0)
-            std::fputs(srt(results[i]).c_str(), stdout);
           else if (n == 0 && files.size() > 1)
             std::printf("%s: %s\n", file.c_str(), results[i].text.c_str());
           else if (n == 0)

@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def tsplash(args, language, audio, batch, extra):
     out = subprocess.run(
         [ROOT / "build/tsplash", "--model", args.model, "--language", language, "--batch", str(batch),
-         "--repeat", str(args.runs + 1), "--format=json", *extra, *[audio] * batch],
+         "--repeat", str(args.runs + 1), "--json", *extra, *[audio] * batch],
         check=True, capture_output=True, text=True).stdout
     rows = [json.loads(line) for line in out.splitlines()][batch::batch]
     return [{"encoder": r["encoder_ms"] / batch, "decoder": r["decoder_ms"] / batch,

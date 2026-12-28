@@ -21,7 +21,7 @@ is the same with and without them.
 On the 28 clips in `tests/samples.json`, in both styles, at least 98% of the starts and ends are the reference's to the
 hundredth of a second. Unlike Transformers, tsplash also times characters outside the tokenizer's vocabulary, such as 棄, which
 moves the words beside them.
-The last word before music or a long silence can end late; subtitles show no word for more than 2 s.
+The last word before music or a long silence can end late.
 
 ## Weights
 
