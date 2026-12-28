@@ -12,7 +12,9 @@ namespace {
 constexpr uint32_t kPromptRows = 8; // the longest prompt
 constexpr uint32_t kStepsPerBuffer = 16;
 constexpr uint32_t kDraftStepsPerBuffer = 4;
-constexpr uint32_t kDefaultProposals = 15; // with the last token, two tiles of 8 rows
+// With the last token, a tile of 8 rows. 15, two tiles, is only faster for one
+// stream alone on a GPU with neural accelerators.
+constexpr uint32_t kDefaultProposals = 7;
 constexpr uint32_t kMaxDispatches = kStepsPerBuffer * 9 * 16; // of a command buffer
 
 MTLSize lanes() { return MTLSizeMake(TS_LANES, 1, 1); }
@@ -86,9 +88,12 @@ void Decoder::setDraft(const DraftConfig &config, const Safetensors &weights, ui
     if (view.dtype != "BF16") throw std::runtime_error("the draft's " + name + " is not BF16");
     return gpu_.buffer(view.bytes.data(), view.bytes.size());
   };
+  if (proposals > config.proposals)
+    throw std::invalid_argument("this draft proposes at most " + std::to_string(config.proposals) +
+                                " tokens at a time");
   Draft draft;
   draft.config = config;
-  draft.proposals = std::min(proposals ? proposals : kDefaultProposals, config.proposals);
+  draft.proposals = proposals ? proposals : std::min(kDefaultProposals, config.proposals);
   const uint64_t W = d.width, kv = uint64_t(d.kvHeads) * d.headDim;
   const std::vector<float> contextNorm = weights.get("hidden_norm.weight", {W}).floats();
   for (uint32_t j = 0; j < config.targetLayers.size(); ++j) {

@@ -30,8 +30,8 @@ public:
   Decoder(Gpu &gpu, const DecoderConfig &config, const Safetensors &weights,
           const std::string &prefix, WeightFormat format);
 
-  // Decodes speculatively from now on, with this many proposals a pass (0: a
-  // good number for this engine). The tokens stay those of plain greedy
+  // Decodes speculatively from now on, with this many proposals a pass (0: the
+  // default). Throws if the draft was trained for fewer. The tokens stay those of plain greedy
   // decoding: a row's arithmetic does not depend on the rows beside it.
   void setDraft(const DraftConfig &config, const Safetensors &weights, uint32_t proposals = 0);
 

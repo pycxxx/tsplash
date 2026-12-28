@@ -20,7 +20,8 @@ constexpr const char *kUsage = R"(usage: tsplash --model DIR [options] AUDIO...
                        auto (the default) lets the model detect it
   --clean              leave out fillers and repetitions (default: verbatim)
   --draft DIR          decode speculatively with this draft
-  --draft-tokens N     tokens the draft proposes at a time
+  --draft-tokens N     tokens the draft proposes at a time, 1 to 15 (default 7);
+                       7 and 15 use the GPU best
   --weights FORMAT     int8 (default), or bf16 as in the checkpoint
   --batch N            audio chunks decoded together, 1 to 64 (default 8);
                        fewer if memory is short
@@ -119,7 +120,7 @@ int main(int argc, char **argv) {
       } else if (argument == "--draft") {
         load.draft = value();
       } else if (argument == "--draft-tokens") {
-        load.draftTokens = number(1, 31);
+        load.draftTokens = number(1, 15);
       } else if (argument == "--weights") {
         const std::string format = value();
         if (format != "int8" && format != "bf16")

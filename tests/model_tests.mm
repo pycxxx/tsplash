@@ -256,7 +256,7 @@ int run(int argc, char **argv) {
     check(tokensOf(transcribe(*engine, clips, batch, timing)) == tokens,
           "the same tokens at batch " + std::to_string(batch));
   if (!draft.empty())
-    for (uint32_t proposals : {0U, 1U, 2U, 31U}) { // the default, few, and the draft's most
+    for (uint32_t proposals : {0U, 1U, 2U, 15U}) { // the default, few, and the draft's most
       load.draft = draft;
       load.draftTokens = proposals;
       engine = loadAsrModel(model, load);

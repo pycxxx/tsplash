@@ -38,6 +38,7 @@ tsplash --model nano --draft nano-draft recording.mp3
 | --- | --- |
 | `--language en` | Set the language instead of detecting it |
 | `--clean` | Ask the model to leave out fillers and repetitions |
+| `--draft-tokens 15` | Let the draft propose more or fewer tokens at a time, 1 to 15 (default 7) |
 | `--with-timestamps` | Time each word (each token, mostly a character, in Chinese and Japanese); needs `--json` |
 | `--json` | Print tokens and timing too |
 
@@ -60,10 +61,10 @@ Time to transcribe one recording, and how much faster tsplash is with a draft:
 
 | Model | Recording | transcribe.cpp | mlx-audio | tsplash | tsplash with a draft | Faster than transcribe.cpp | Faster than mlx-audio |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2B | English, 35 s | 380 ms | 339 ms | 227 ms | **126 ms** | **202%** | **169%** |
-| 2B | Chinese, 31 s | 269 ms | 230 ms | 160 ms | **95 ms** | **184%** | **142%** |
-| Nano | English, 35 s | 176 ms | 162 ms | 96 ms | **44 ms** | **298%** | **265%** |
-| Nano | Chinese, 31 s | 126 ms | 105 ms | 67 ms | **34 ms** | **272%** | **211%** |
+| 2B | English, 35 s | 380 ms | 339 ms | 228 ms | **135 ms** | **182%** | **151%** |
+| 2B | Chinese, 31 s | 269 ms | 230 ms | 162 ms | **101 ms** | **167%** | **128%** |
+| Nano | English, 35 s | 176 ms | 162 ms | 96 ms | **50 ms** | **252%** | **223%** |
+| Nano | Chinese, 31 s | 126 ms | 105 ms | 67 ms | **37 ms** | **241%** | **185%** |
 
 100% faster is half the time. A whole command, loading included:
 
@@ -71,11 +72,14 @@ Time to transcribe one recording, and how much faster tsplash is with a draft:
 | --- | ---: |
 | transcribe.cpp | 30.5 s |
 | mlx-audio | 29.4 s |
-| tsplash with a draft, one chunk at a time | 10.1 s |
+| tsplash with a draft, one chunk at a time | 10.9 s |
 | tsplash with a draft, 8 chunks at a time (default) | **8.9 s** |
 
-The draft alone adds 68 to 116% on the short recordings, but only 4 to 23% when 8 recordings are decoded together. No
+The draft alone adds 61 to 92% on the short recordings, but only 6 to 24% when 8 recordings are decoded together. No
 other Mac has been tested.
+
+A draft proposes 7 tokens at a time, or 1 to 15 with `--draft-tokens`. On an M5, 15 is faster for recordings of up to
+35 s transcribed one by one: 126, 96, 44 and 34 ms in the table above.
 
 With a draft, the 2B needs up to about 3 GB of memory and Nano 1.2 GB.
 

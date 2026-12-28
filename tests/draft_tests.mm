@@ -154,8 +154,9 @@ int main(int argc, char **argv) {
       const Safetensors weights(model / "model.safetensors");
       const Safetensors draft(path / "model.safetensors"), parity(path / "parity.safetensors");
       Decoder decoder(gpu, config, weights, "transf_decoder._decoder.", format);
-      decoder.setDraft(readDraftConfig(path / "config.json", "cohere_asr_v2_dflash", config), draft,
-                       31);
+      const DraftConfig form =
+          readDraftConfig(path / "config.json", "cohere_asr_v2_dflash", config);
+      decoder.setDraft(form, draft, form.proposals);
       decoder.reserve(1);
       DecoderProbe probe{decoder, gpu};
       for (const char *name : {"first.", "middle."})
