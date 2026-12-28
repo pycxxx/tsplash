@@ -2,23 +2,41 @@
 
 Details behind the summary in the [README](../README.md).
 
-## Compared with transcribe.cpp
+## Compared with transcribe.cpp and mlx-audio
 
-One recording at a time, tsplash with a draft is **189 to 206% faster than transcribe.cpp** on the 2B and
-**274 to 304% faster** on Nano; without a draft, 68 to 71% and 86 to 89%.
+One recording at a time, on 2026-12-28:
 
-| Model | Recording | Batch | transcribe.cpp | tsplash, no draft | tsplash, with a draft |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | 383.9 ms | 228.1 ms, 68% faster | **125.5 ms, 206% faster** |
-| 2B | Chinese, 31.1 s | 1 | 274.2 ms | 160.6 ms, 71% faster | **95.0 ms, 189% faster** |
-| 2B | Chinese, 31.1 s | 8 | 266.0 ms | 90.7 ms, 193% faster | **85.4 ms, 211% faster** |
-| Nano | English, 35.3 s | 1 | 180.0 ms | 97.0 ms, 86% faster | **44.5 ms, 304% faster** |
-| Nano | Chinese, 31.1 s | 1 | 127.7 ms | 67.7 ms, 89% faster | **34.1 ms, 274% faster** |
-| Nano | Chinese, 31.1 s | 8 | 120.6 ms | 26.9 ms, 348% faster | **25.9 ms, 366% faster** |
+| Model | Recording | transcribe.cpp | mlx-audio | tsplash | tsplash with a draft | Faster than transcribe.cpp | Faster than mlx-audio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2B | English, 35.3 s | 380.2 ms | 338.8 ms | 226.6 ms | **126.1 ms** | **202%** | **169%** |
+| 2B | Chinese, 31.1 s | 269.4 ms | 230.2 ms | 159.9 ms | **95.0 ms** | **184%** | **142%** |
+| Nano | English, 35.3 s | 176.5 ms | 161.6 ms | 95.7 ms | **44.3 ms** | **298%** | **265%** |
+| Nano | Chinese, 31.1 s | 125.9 ms | 105.0 ms | 66.8 ms | **33.8 ms** | **272%** | **211%** |
 
-Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
-`fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
-The times are under [Speed](#speed) and [Speculative decoding](#speculative-decoding).
+Medians of 9 runs, the engines taking turns, without loading; every engine gave the same text. 100% faster is half the
+time. All use 8-bit weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 (MLX 0.33.0) with
+`mlx-community`'s 8-bit conversions, which were faster than BF16 (404.3, 271.5, 196.0 and 128.1 ms). mlx-audio has word
+timestamps, which tsplash does not; they were off.
+
+The same WAV file, 40 min 10 s, timed as a whole command with loading; the mean of 2 runs:
+
+| 40-minute Chinese podcast, 2B | Time |
+| --- | ---: |
+| transcribe.cpp | 30.5 s |
+| mlx-audio | 29.4 s |
+| tsplash with a draft, one chunk at a time | 10.1 s |
+| tsplash with a draft, 8 chunks at a time (default) | **8.9 s** |
+
+The transcripts of tsplash and mlx-audio agree on 99.7% of the characters.
+
+In batches of 8, which mlx-audio does not support for these models, from the earlier runs below:
+
+| Model | Recording | transcribe.cpp | tsplash | tsplash with a draft |
+| --- | --- | ---: | ---: | ---: |
+| 2B | Chinese, 31.1 s | 266.0 ms | 90.7 ms, 193% faster | **85.4 ms, 211% faster** |
+| Nano | Chinese, 31.1 s | 120.6 ms | 26.9 ms, 348% faster | **25.9 ms, 366% faster** |
+
+All on a MacBook Pro with an M5 Pro (20 GPU cores), 64 GB of memory and macOS 27.0.1.
 
 ## Speed
 
@@ -49,6 +67,8 @@ Under a sustained load the GPU slows down: the 2B's encoder, then in BF16, once 
 ```sh
 bench/compare.py --model DIR --audio en:dots.wav --audio zh:zh-long.wav \
     --gguf FILE --transcribe-cli PATH --batch 1 8
+bench/compare.py --model DIR --draft DIR --audio en:dots.wav --audio zh:zh-long.wav \
+    --mlx-python PYTHON --mlx-model DIR             # a Python that has mlx-audio
 ```
 
 ## Speculative decoding
@@ -153,6 +173,8 @@ peaks were mostly higher than transcribe.cpp's, but it finished sooner and used 
 make build/monitor.dylib
 bench/resources.py --model DIR --draft DIR --audio en:dots.wav --audio zh:zh-long.wav \
     --gguf FILE --transcribe-cli PATH --batch 1 8
+bench/compare.py --model DIR --draft DIR --audio en:dots.wav --audio zh:zh-long.wav \
+    --mlx-python PYTHON --mlx-model DIR             # a Python that has mlx-audio
 ```
 
 ## Accuracy

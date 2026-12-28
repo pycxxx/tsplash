@@ -1,8 +1,8 @@
 # tsplash
 
 Fast speech recognition on Apple silicon. tsplash runs
-[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) on the Mac's GPU, up to
-**4 times as fast as transcribe.cpp**.
+[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) on the Mac's GPU, about
+**3 to 4 times as fast as transcribe.cpp** and **2.4 to 3.6 times as fast as mlx-audio**.
 
 - 14 languages, detected automatically: ar de el en es fr it ja ko nl pl pt vi zh
 - Recordings of any length, in any audio format macOS can read
@@ -53,18 +53,27 @@ experimental.
 
 ## Speed
 
-Measured on a **MacBook Pro with an M5 Pro (20 GPU cores), 64 GB of memory and macOS 27.0.1**. Time to transcribe one
-recording, and how much faster that is than transcribe.cpp:
+Measured on a **MacBook Pro with an M5 Pro (20 GPU cores), 64 GB of memory and macOS 27.0.1**, all with 8-bit weights.
+Time to transcribe one recording, and how much faster tsplash is with a draft:
 
-| Model | Recording | transcribe.cpp | tsplash | tsplash with a draft |
-| --- | --- | ---: | ---: | ---: |
-| 2B | English, 35 s | 384 ms | 228 ms, 68% faster | **126 ms, 206% faster** |
-| 2B | Chinese, 31 s | 274 ms | 161 ms, 71% faster | **95 ms, 189% faster** |
-| Nano | English, 35 s | 180 ms | 97 ms, 86% faster | **45 ms, 304% faster** |
-| Nano | Chinese, 31 s | 128 ms | 68 ms, 89% faster | **34 ms, 274% faster** |
+| Model | Recording | transcribe.cpp | mlx-audio | tsplash | tsplash with a draft | Faster than transcribe.cpp | Faster than mlx-audio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2B | English, 35 s | 380 ms | 339 ms | 227 ms | **126 ms** | **202%** | **169%** |
+| 2B | Chinese, 31 s | 269 ms | 230 ms | 160 ms | **95 ms** | **184%** | **142%** |
+| Nano | English, 35 s | 176 ms | 162 ms | 96 ms | **44 ms** | **298%** | **265%** |
+| Nano | Chinese, 31 s | 126 ms | 105 ms | 67 ms | **34 ms** | **272%** | **211%** |
 
-100% faster is half the time. The draft alone adds 69 to 118% here, but only 4 to 23% when 8 recordings are
-decoded together. No other Mac has been tested.
+100% faster is half the time. A whole command, loading included:
+
+| 40-minute Chinese podcast, 2B | Time |
+| --- | ---: |
+| transcribe.cpp | 30.5 s |
+| mlx-audio | 29.4 s |
+| tsplash with a draft, one chunk at a time | 10.1 s |
+| tsplash with a draft, 8 chunks at a time (default) | **8.9 s** |
+
+The draft alone adds 68 to 116% on the short recordings, but only 4 to 23% when 8 recordings are decoded together. No
+other Mac has been tested.
 
 With a draft, the 2B needs up to about 3 GB of memory and Nano 1.2 GB.
 

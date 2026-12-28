@@ -4,3 +4,4 @@
 *.metallib
 *.gguf
 *.safetensors
+__pycache__/
