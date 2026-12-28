@@ -85,4 +85,5 @@ With a draft, the 2B needs up to about 3 GB of memory and Nano 1.2 GB.
 - [How the drafts are trained](https://github.com/pycxxx/cohere-transcribe-2.0-dflash)
 
 Apache-2.0, in [LICENSE](LICENSE). Some kernels are from [Splash](https://github.com/incoai/splash); see
-[sources](docs/development.md#sources-and-licence).
+[sources](docs/development.md#sources-and-licence). tsplash is an independent
+project, not affiliated with or endorsed by Splash, Inco AI or Cohere.
