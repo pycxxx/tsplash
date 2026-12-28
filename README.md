@@ -13,30 +13,26 @@ once, and speculative decoding. Word timestamps are not implemented.
 | Model (`--model`) | Draft (`--draft`, optional) | Draft trained on |
 | --- | --- | --- |
 | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (2B) | [pycxxx/cohere-transcribe-2.0-dflash](https://huggingface.co/pycxxx/cohere-transcribe-2.0-dflash) | 1,621 hours, mostly spontaneous speech |
-| [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (Nano) | None at the moment, see below | |
+| [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) (Nano) | [pycxxx/cohere-transcribe-2.0-nano-dflash](https://huggingface.co/pycxxx/cohere-transcribe-2.0-nano-dflash) | 1,623 hours, mostly spontaneous speech |
 
-A draft makes decoding faster and does not change the transcript. It works only with the
-model in its row. Both models and the draft cover the same 14 languages: ar de el en es
+A draft makes decoding faster and does not change the transcript. Each works only with the
+model in its row. Both models and both drafts cover the same 14 languages: ar de el en es
 fr it ja ko nl pl pt vi zh. No other model is supported: `--model` needs a `config.json` with the
 `model_type` `cohere_asr_v2`, and `--draft` one with `cohere_asr_v2_dflash`.
 
-**The draft format changed to version 2 and older drafts are refused.** The published
-[Nano draft](https://huggingface.co/pycxxx/cohere-transcribe-2.0-nano-dflash) is still in version 1: it needs
-tsplash at commit `6ee66a7`, the last to read that version. Nano itself runs here without a draft.
-
 ## Compared with transcribe.cpp
 
-One recording at a time, tsplash with the draft is **189 to 206% faster than transcribe.cpp** on the 2B; without a
-draft, 68 to 71% on the 2B and 83 to 88% on Nano.
+One recording at a time, tsplash with a draft is **189 to 206% faster than transcribe.cpp** on the 2B and
+**274 to 304% faster** on Nano; without a draft, 68 to 71% and 86 to 89%.
 
-| Model | Recording | Batch | tsplash | tsplash with a draft |
-| --- | --- | ---: | ---: | ---: |
-| 2B | English, 35.3 s | 1 | 68% (1.7x) | **206% (3.1x)** |
-| 2B | Chinese, 31.1 s | 1 | 71% (1.7x) | **189% (2.9x)** |
-| 2B | Chinese, 31.1 s | 8 | 193% (2.9x) | **211% (3.1x)** |
-| Nano | English, 35.3 s | 1 | 83% (1.8x) | |
-| Nano | Chinese, 31.1 s | 1 | 88% (1.9x) | |
-| Nano | Chinese, 31.1 s | 8 | 353% (4.5x) | |
+| Model | Recording | Batch | transcribe.cpp | tsplash, no draft | tsplash, with a draft |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2B | English, 35.3 s | 1 | 383.9 ms | 228.1 ms, 68% faster | **125.5 ms, 206% faster** |
+| 2B | Chinese, 31.1 s | 1 | 274.2 ms | 160.6 ms, 71% faster | **95.0 ms, 189% faster** |
+| 2B | Chinese, 31.1 s | 8 | 266.0 ms | 90.7 ms, 193% faster | **85.4 ms, 211% faster** |
+| Nano | English, 35.3 s | 1 | 180.0 ms | 97.0 ms, 86% faster | **44.5 ms, 304% faster** |
+| Nano | Chinese, 31.1 s | 1 | 127.7 ms | 67.7 ms, 89% faster | **34.1 ms, 274% faster** |
+| Nano | Chinese, 31.1 s | 8 | 120.6 ms | 26.9 ms, 348% faster | **25.9 ms, 366% faster** |
 
 Faster means speed: 100% faster is half the time. Total time to transcribe a recording against transcribe.cpp
 `fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
@@ -54,9 +50,8 @@ hf download CohereLabs/cohere-transcribe-2.0-nano --local-dir nano
 build/tsplash --model nano --language en recording.wav
 build/tsplash --model nano --clean *.wav                  # language detected
 
-hf download CohereLabs/cohere-transcribe-2.0 --local-dir 2b
-hf download pycxxx/cohere-transcribe-2.0-dflash --local-dir 2b-draft
-build/tsplash --model 2b --draft 2b-draft --json a.wav    # same text, faster; with timing
+hf download pycxxx/cohere-transcribe-2.0-nano-dflash --local-dir nano-draft
+build/tsplash --model nano --draft nano-draft --json a.wav # same text, faster; with timing
 ```
 
 `--help` lists the options. Any audio file macOS can read works. Recordings over
@@ -131,6 +126,12 @@ bench/compare.py --model DIR --audio en:dots.wav --audio zh:zh-long.wav \
 
 ## Speculative decoding
 
+**Why a draft listens to the audio.** A language model's draft can guess the next words from the text so far. In speech
+recognition the next words are decided by audio that has not been transcribed yet, and the decoder's hidden states say
+little about it, as it looks the audio up one token at a time. So these drafts also read the encoder's output, through
+the keys and values the decoder has already computed from it. In a small test with the 2B, the same 5-layer DFlash 2 draft
+had 1.75 tokens accepted a pass on read speech without the audio and 7.00 with it.
+
 `--draft` takes a directory in the format of the
 [cohere-transcribe-2.0-dflash](https://github.com/pycxxx/cohere-transcribe-2.0-dflash)
 repository (`docs/draft-format.md` there, version 2): DFlash 2 with cross-attention to
@@ -139,7 +140,7 @@ exact revision is not checked. The tokens are always those of plain greedy decod
 because a row's arithmetic does not depend on the rows beside it; `make model-test`
 checks this.
 
-With the draft under [Supported models](#supported-models) and 15 proposals (the default), on the
+With the drafts under [Supported models](#supported-models) and 15 proposals (the default), on the
 same Mac, 2026-12-28. Milliseconds a recording, medians of 6 runs; for the FLEURS
 row, means over the checkpoint's 28 clips (14 languages, test split, language
 detected), 2 runs each:
@@ -151,13 +152,15 @@ detected), 2 runs each:
 | 2B | FLEURS, 28 clips | 1 | 65.1 | 14.5 | 112.2 | **61.5** |
 | 2B | English, 35.3 s | 8 | 35.0 | 16.4 | 135.0 | **116.4** |
 | 2B | Chinese, 31.1 s | 8 | 14.9 | 9.8 | 90.7 | **85.4** |
+| Nano | English, 35.3 s | 1 | 67.6 | 14.8 | 97.0 | **44.5** |
+| Nano | Chinese, 31.1 s | 1 | 45.5 | 12.6 | 67.7 | **34.1** |
+| Nano | FLEURS, 28 clips | 1 | 36.5 | 10.8 | 49.3 | **23.4** |
+| Nano | English, 35.3 s | 8 | 19.9 | 11.4 | 45.4 | **37.0** |
+| Nano | Chinese, 31.1 s | 8 | 8.7 | 7.6 | 26.9 | **25.9** |
 
 The transcripts were the same with and without the draft in every run. `--draft-tokens 7`
-was slower one recording at a time (134.4, 99.7 and 64.5 ms in total) and slightly faster in
-batches of 8 (115.9 and 84.9 ms).
-
-The version 1 draft, with 15 proposals, took 127.2, 97.6 and 62.4 ms one recording at a time. In batches of 8 it was
-about 1% faster than this one, with 7 proposals: 114.9 and 84.2 ms.
+was slower one recording at a time (134.4, 99.7 and 64.5 ms in total on the 2B; 50.3, 36.9 and 25.4 on
+Nano) and slightly faster in batches of 8 (115.9 and 84.9; 36.6 and 25.0).
 
 ## Memory
 
@@ -175,11 +178,14 @@ Same Mac and transcribe.cpp build. "Draft" is with 15 proposals.
 | 2B | Chinese, 31.1 s | 8 | tsplash, draft | 3.06 | 2.73 |
 | 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 0.28 | 2.61 |
 | Nano | English, 35.3 s | 1 | tsplash | 0.89 | 0.64 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 0.97 | 0.70 |
 | Nano | English, 35.3 s | 1 | transcribe.cpp | 0.21 | 0.77 |
 | Nano | Chinese, 31.1 s | 1 | tsplash | 0.89 | 0.64 |
-| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.22 | 0.76 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 1.06 | 0.78 |
-| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.27 | 0.76 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 0.96 | 0.70 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 0.21 | 0.76 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 1.05 | 0.78 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 1.17 | 0.88 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 0.23 | 0.76 |
 
 **Footprint** is the process's peak memory as macOS counts it, loading included. It leaves out weights used straight
 from a mapped file, as transcribe.cpp does; **Metal**, the peak of all GPU buffers, includes them. The two overlap,
@@ -187,9 +193,9 @@ so do not add them.
 
 ## GPU power
 
-**Nano's rows were measured before the encoder moved from BF16 to int8.** **GPU peak** is the highest average power over
-500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 96 to
-100% in every row.
+**GPU peak** is the highest average power over
+500 ms, and **GPU energy** is per recording, without loading. Both are the whole GPU's. GPU utilisation peaked at 95 to
+100%, but at 81% for Nano with the draft on one Chinese recording.
 
 | Model | Recording | Batch | Engine | GPU peak, W | GPU energy, J |
 | --- | --- | ---: | --- | ---: | ---: |
@@ -202,15 +208,18 @@ so do not add them.
 | 2B | Chinese, 31.1 s | 8 | tsplash | 50.0 | 4.01 |
 | 2B | Chinese, 31.1 s | 8 | tsplash, draft | 50.5 | 4.19 |
 | 2B | Chinese, 31.1 s | 8 | transcribe.cpp | 26.9 | 7.11 |
-| Nano | English, 35.3 s | 1 | tsplash | 22.1 | 2.15 |
-| Nano | English, 35.3 s | 1 | transcribe.cpp | 18.1 | 3.09 |
-| Nano | Chinese, 31.1 s | 1 | tsplash | 23.4 | 1.56 |
-| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 20.3 | 2.38 |
-| Nano | Chinese, 31.1 s | 8 | tsplash | 33.1 | 0.86 |
-| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 21.9 | 2.47 |
+| Nano | English, 35.3 s | 1 | tsplash | 22.3 | 2.08 |
+| Nano | English, 35.3 s | 1 | tsplash, draft | 27.9 | 1.23 |
+| Nano | English, 35.3 s | 1 | transcribe.cpp | 17.1 | 2.88 |
+| Nano | Chinese, 31.1 s | 1 | tsplash | 24.0 | 1.57 |
+| Nano | Chinese, 31.1 s | 1 | tsplash, draft | 24.7 | 1.07 |
+| Nano | Chinese, 31.1 s | 1 | transcribe.cpp | 18.3 | 2.25 |
+| Nano | Chinese, 31.1 s | 8 | tsplash | 35.2 | 0.90 |
+| Nano | Chinese, 31.1 s | 8 | tsplash, draft | 41.8 | 1.06 |
+| Nano | Chinese, 31.1 s | 8 | transcribe.cpp | 20.1 | 2.32 |
 
-The draft adds about 60 MB of GPU memory, 105 MB in a batch of 8. It saved energy one recording at a time, and cost
-slightly more in a batch of 8. tsplash's
+Either draft adds about 60 MB of GPU memory, 105 MB in a batch of 8. It saved energy one recording at a time, and cost
+more in a batch of 8. tsplash's
 peaks were mostly higher than transcribe.cpp's, but it finished sooner and used less energy.
 
 ```sh
