@@ -8,7 +8,7 @@
 # Needs Xcode or its command line tools. The kernels are embedded as source and
 # compiled by macOS when the program starts, so no Metal toolchain is needed.
 
-VERSION := 0.2.0
+VERSION := 0.2.1
 PREFIX := /usr/local
 CXX := xcrun clang++
 BUILD := build
