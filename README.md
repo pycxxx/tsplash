@@ -38,20 +38,28 @@ Faster means speed: 100% faster is half the time. Total time to transcribe a rec
 `fcdf11ce` with Q8_0 weights, on a MacBook Pro with an M5 Pro (20 GPU cores) and 64 GB of memory.
 The times are under [Speed](#speed) and [Speculative decoding](#speculative-decoding).
 
-## Build and use
+## Install
 
-Needs macOS 26.4 or later and Xcode's command line tools. The kernels are
-embedded as source and compiled by macOS on first use, so no Metal toolchain is
-needed.
+Needs an Apple silicon Mac with macOS 26.4 or later.
 
 ```sh
-make
+brew install pycxxx/tap/tsplash
+```
+
+Or build it, with Xcode's command line tools: `make`, then `make install` or run `build/tsplash`. The kernels are
+embedded as source and compiled by macOS on first use, so no Metal toolchain is needed.
+
+## Use
+
+The models are downloaded separately, here with Hugging Face's `hf` (`brew install hf`):
+
+```sh
 hf download CohereLabs/cohere-transcribe-2.0-nano --local-dir nano
-build/tsplash --model nano --language en recording.wav
-build/tsplash --model nano --clean *.wav                  # language detected
+tsplash --model nano --language en recording.wav
+tsplash --model nano --clean *.wav                  # language detected
 
 hf download pycxxx/cohere-transcribe-2.0-nano-dflash --local-dir nano-draft
-build/tsplash --model nano --draft nano-draft --json a.wav # same text, faster; with timing
+tsplash --model nano --draft nano-draft --json a.wav # same text, faster; with timing
 ```
 
 `--help` lists the options. Any audio file macOS can read works. Recordings over

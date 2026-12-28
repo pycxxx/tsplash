@@ -1,9 +1,13 @@
 # make             builds build/tsplash
 # make test        the tests that need no model
 # make model-test  the tests that need one: MODEL=DIR [DRAFT=DIR]
+# make install     copies it to PREFIX/bin, /usr/local by default
+# make dist        packs build/tsplash-VERSION-macos-arm64.tar.gz for a release
 # Needs Xcode or its command line tools. The kernels are embedded as source and
 # compiled by macOS when the program starts, so no Metal toolchain is needed.
 
+VERSION := 0.1.0
+PREFIX := /usr/local
 CXX := xcrun clang++
 BUILD := build
 MACOS := 26.4
@@ -20,11 +24,29 @@ OBJECTS := $(patsubst %,$(BUILD)/%.o,$(LIBRARY))
 LINK = $(CXX) $(CXXFLAGS) $(filter %.o,$^) $(FRAMEWORKS) \
   $(foreach k,$(KERNELS),-Wl,-sectcreate,__METAL,$(k),$(BUILD)/$(k).metal) -o $@
 
-.PHONY: all test model-test clean
+.PHONY: all install dist test model-test clean
 all: $(BUILD)/tsplash
 
 $(BUILD)/tsplash: $(OBJECTS) $(BUILD)/src/main.mm.o $(SOURCES)
 	$(LINK)
+
+$(BUILD)/src/main.mm.o: CXXFLAGS += -DTSPLASH_VERSION='"$(VERSION)"'
+$(BUILD)/src/main.mm.o: Makefile
+
+install: $(BUILD)/tsplash
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 $< "$(DESTDIR)$(PREFIX)/bin/tsplash"
+
+# Stripped, as the debug map holds this machine's paths, which breaks the linker's signature.
+DIST := tsplash-$(VERSION)-macos-arm64
+dist: $(BUILD)/tsplash
+	rm -rf $(BUILD)/$(DIST)
+	mkdir -p $(BUILD)/$(DIST)
+	cp $< LICENSE README.md $(BUILD)/$(DIST)/
+	strip -S $(BUILD)/$(DIST)/tsplash
+	codesign --force --sign - --identifier tsplash $(BUILD)/$(DIST)/tsplash
+	COPYFILE_DISABLE=1 tar -czf $(BUILD)/$(DIST).tar.gz -C $(BUILD) $(DIST)
+	shasum -a 256 $(BUILD)/$(DIST).tar.gz
 
 $(BUILD)/%_tests: $(OBJECTS) $(BUILD)/tests/%_tests.mm.o $(SOURCES)
 	$(LINK)

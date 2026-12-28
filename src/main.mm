@@ -26,6 +26,7 @@ constexpr const char *kUsage = R"(usage: tsplash --model DIR [options] AUDIO...
   --json               one JSON object a file, with tokens and timing
   --repeat N           transcribe N times and report each (with --json)
   --separately         transcribe one file at a time
+  --version            print the version
 )";
 
 std::string json(const std::string &file, const Transcript &result, const Timing &timing,
@@ -84,6 +85,9 @@ int main(int argc, char **argv) {
       };
       if (argument == "--help" || argument == "-h") {
         std::fputs(kUsage, stdout);
+        return 0;
+      } else if (argument == "--version") {
+        std::puts("tsplash " TSPLASH_VERSION);
         return 0;
       } else if (argument == "--model") {
         model = value();
