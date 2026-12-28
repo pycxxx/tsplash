@@ -1,8 +1,6 @@
 #include "cohere/aligner.hpp"
 
 #include "cohere/features.hpp"
-#include "cohere/pieces.hpp"
-#include "cohere/tokenizer.hpp"
 
 #import <Accelerate/Accelerate.h>
 #import <Foundation/Foundation.h>
@@ -223,24 +221,7 @@ std::vector<Aligner::Labelled> Aligner::split(const std::string &text,
                                               const std::string &language) const {
   std::vector<std::string> parts;
   if (writtenWithoutSpaces(text, language)) {
-    std::string marked = kSpace;
-    for (char c : text)
-      if (c == ' ')
-        marked += kSpace;
-      else
-        marked += c;
-    std::string bytes;
-    size_t missing = 0;
-    for (uint32_t token : text_.encode(marked)) {
-      const std::string &piece = text_.piece(token);
-      if (const auto byte = byteOf(piece)) { // together, a character
-        if (bytes.empty()) missing = characterBytes(*byte);
-        bytes += char(*byte);
-        if (bytes.size() == missing) parts.push_back(std::exchange(bytes, {}));
-        continue;
-      }
-      parts.push_back(withSpaces(piece));
-    }
+    parts = text_.split(text);
   } else {
     parts.emplace_back();
     for (char c : text)

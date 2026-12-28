@@ -1,10 +1,9 @@
 #include "cohere/model.hpp"
 
 #include "cohere/aligner.hpp"
-#include "cohere/decoder.hpp"
 #include "cohere/encoder.hpp"
-#include "cohere/pieces.hpp"
 #include "cohere/tokenizer.hpp"
+#include "nn/decoder.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,8 +24,9 @@ double now() {
       .count();
 }
 
-WeightFormat formatOf(const LoadOptions &options) {
-  return options.weights == LoadOptions::Weights::Bf16 ? WeightFormat::Bf16 : WeightFormat::Int8;
+nn::WeightFormat formatOf(const LoadOptions &options) {
+  return options.weights == LoadOptions::Weights::Bf16 ? nn::WeightFormat::Bf16
+                                                       : nn::WeightFormat::Int8;
 }
 
 class Model final : public AsrModel {
@@ -36,9 +36,10 @@ public:
         tokenizer_(directory / "tokenizer.json", config_.decoder.vocabulary),
         weights_(std::make_unique<Safetensors>(directory / "model.safetensors")),
         encoder_(gpu_, config_, *weights_, formatOf(options)),
-        decoder_(gpu_, config_, *weights_, formatOf(options)) {
+        decoder_(gpu_, config_.decoder, *weights_, "transf_decoder._decoder.", formatOf(options)) {
     if (!options.draft.empty())
-      decoder_.setDraft(readDraftConfig(options.draft / "config.json", config_),
+      decoder_.setDraft(nn::readDraftConfig(options.draft / "config.json", "cohere_asr_v2_dflash",
+                                            config_.decoder),
                         Safetensors(options.draft / "model.safetensors"), options.draftTokens);
     weights_.reset(); // everything has been copied to the GPU's buffers
   }
@@ -59,7 +60,7 @@ public:
       std::vector<Job> jobs(group.size());
       for (size_t i = 0; i < jobs.size(); ++i)
         encode(group[i], i, options.timestamps, jobs[i], sum);
-      std::vector<Stream> streams(jobs.size());
+      std::vector<nn::Stream> streams(jobs.size());
       for (size_t i = 0; i < jobs.size(); ++i) streams[i].encoderRows = encoderRows(jobs[i].frames);
       sum.decoder += decoder_.greedy(prompt, streams);
       for (size_t i = 0; i < jobs.size(); ++i) {
@@ -199,7 +200,7 @@ private:
   Tokenizer tokenizer_;
   std::unique_ptr<Safetensors> weights_;
   Encoder encoder_;
-  Decoder decoder_;
+  nn::Decoder decoder_;
   std::vector<Slot> slots_;
   std::unique_ptr<Aligner> aligner_; // made when timestamps are first asked for
 };

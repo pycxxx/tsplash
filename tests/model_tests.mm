@@ -15,7 +15,7 @@
 // 3. The same tokens at every batch size and, with a draft, speculatively.
 
 #include "asr_model.hpp"
-#include "core/wav.hpp"
+#include "core/audio.hpp"
 
 #import <Foundation/Foundation.h>
 

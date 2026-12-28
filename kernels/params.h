@@ -81,6 +81,12 @@ struct MatvecParams {
   float eps;
 };
 
+// A token and its logit.
+struct Candidate {
+  float value;
+  uint32_t token;
+};
+
 // Attention takes up to this many rows of a stream at once.
 #define TS_ATTENTION_ROWS 4u
 

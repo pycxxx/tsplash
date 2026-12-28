@@ -5,8 +5,8 @@
 // head then moves each start and end to a spectrogram frame (10 ms).
 
 #include "asr_model.hpp"
-#include "cohere/bpe.hpp"
 #include "cohere/config.hpp"
+#include "cohere/tokenizer.hpp"
 #include "core/safetensors.hpp"
 
 #include <filesystem>

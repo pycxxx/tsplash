@@ -1,5 +1,6 @@
 #include "cohere/config.hpp"
 
+#include "cohere/encoder.hpp"
 #include "core/json.hpp"
 
 #include <stdexcept>
@@ -43,7 +44,7 @@ Config readConfig(const std::filesystem::path &file) {
     require(root, @"tie_word_embeddings", @YES);
     if (root[@"quantization"] || root[@"quantization_config"])
       throw std::runtime_error("only the official BF16 checkpoints are supported");
-    c.eos = uint32_t(number(root, @"eos_token_id"));
+    c.decoder.eos = uint32_t(number(root, @"eos_token_id"));
 
     c.encoder.width = uint32_t(number(enc, @"hidden_size"));
     c.encoder.layers = uint32_t(number(enc, @"num_hidden_layers"));
@@ -83,8 +84,8 @@ Config readConfig(const std::filesystem::path &file) {
     require(dec, @"attention_bias", @NO);
     require(dec, @"mlp_bias", @NO);
     require(dec, @"encoder_hidden_size", enc[@"hidden_size"]);
-    if (c.decoder.headDim != 128 || c.decoder.width != c.decoder.heads * 128 ||
-        c.decoder.heads % c.decoder.kvHeads || c.decoder.inner % 128 || c.decoder.vocabulary % 128)
+    c.decoder.crossRows = kEncoderCapacity;
+    if (!c.decoder.supported())
       throw std::runtime_error("config.json: unsupported decoder dimensions");
 
     if (NSDictionary *heads = root[@"alignment_head_config"]) {

@@ -20,7 +20,8 @@ id<MTLBuffer> Encoder::copy(const Safetensors &weights, const std::string &name,
   return gpu_.buffer(view.bytes.data(), view.bytes.size());
 }
 
-Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format)
+Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights,
+                 nn::WeightFormat format)
     : gpu_(gpu), config_(config),
       // Where matmul2d leaves its results is known from Apple10 on.
       lanes_(gpu.accelerators()) {
@@ -28,7 +29,7 @@ Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights, Wei
   const auto &d = config.decoder;
   const auto dense = [&](std::initializer_list<std::string> names, uint32_t inputs,
                          uint32_t outputsEach, bool bias) {
-    return makeDense(gpu, weights, names, inputs, outputsEach, bias, WeightFormat::Bf16);
+    return nn::makeDense(gpu, weights, names, inputs, outputsEach, bias, nn::WeightFormat::Bf16);
   };
   constexpr uint32_t C = 256;
   const std::string pre = "encoder.pre_encode.";
@@ -55,7 +56,7 @@ Encoder::Encoder(Gpu &gpu, const Config &config, const Safetensors &weights, Wei
     const std::string attention = p + "self_attn.", conv = p + "conv.";
     const auto project = [&](std::initializer_list<std::string> names, uint32_t inputs,
                              uint32_t outputsEach, bool bias) {
-      return makeDense(gpu, weights, names, inputs, outputsEach, bias, format);
+      return nn::makeDense(gpu, weights, names, inputs, outputsEach, bias, format);
     };
     Layer layer;
     layer.gate1 = project({p + "feed_forward1.gate_proj", p + "feed_forward1.up_proj"}, e.width,
@@ -139,11 +140,11 @@ void Encoder::norm(Recorder &recorder, id<MTLBuffer> weight, uint32_t rows) {
                     {MTLSizeMake(rows, 1, 1), threads(32)});
 }
 
-void Encoder::feedForward(Recorder &recorder, const Dense &gate, const Dense &down,
+void Encoder::feedForward(Recorder &recorder, const nn::Dense &gate, const nn::Dense &down,
                           id<MTLBuffer> weight, uint32_t rows) {
   norm(recorder, weight, rows);
-  recordDense(recorder, gpu_, "dense_swiglu", gate, normed_, inner_, rows);
-  recordDense(recorder, gpu_, "dense_residual", down, inner_, x_, rows, 0.5F);
+  nn::recordDense(recorder, gpu_, "dense_swiglu", gate, normed_, inner_, rows);
+  nn::recordDense(recorder, gpu_, "dense_residual", down, inner_, x_, rows, 0.5F);
 }
 
 void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint32_t frames,
@@ -161,10 +162,10 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
   };
   convolve("conv_first", conv0_, conv0Bias_, features, imageA_, {frames, 128, h0, 64, C});
   convolve("conv_depthwise2d", conv2_, conv2Bias_, imageA_, imageB_, {h0, 64, h1, 32, C});
-  recordDense(r, gpu_, "dense_silu", conv3_, imageB_, imageA_, h1 * 32);
+  nn::recordDense(r, gpu_, "dense_silu", conv3_, imageB_, imageA_, h1 * 32);
   convolve("conv_depthwise2d", conv5_, conv5Bias_, imageA_, imageB_, {h1, 32, rows, 16, C});
-  recordDense(r, gpu_, "dense_silu", conv6_, imageB_, imageA_, rows * 16);
-  recordDense(r, gpu_, "dense_plain_f32", flatten_, imageA_, x_, rows);
+  nn::recordDense(r, gpu_, "dense_silu", conv6_, imageB_, imageA_, rows * 16);
+  nn::recordDense(r, gpu_, "dense_plain_f32", flatten_, imageA_, x_, rows);
 
   const uint32_t D = e.headDim, H = e.heads, E = e.width;
   for (uint32_t l = 0; l < e.layers; ++l) {
@@ -172,7 +173,7 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
     feedForward(r, layer.gate1, layer.down1, layer.norm1, rows);
 
     norm(r, layer.normAttention, rows);
-    recordDense(r, gpu_, "dense_plain", layer.qkv, normed_, qkv_, rows);
+    nn::recordDense(r, gpu_, "dense_plain", layer.qkv, normed_, qkv_, rows);
     r.dispatch(gpu_.pipeline("head_norm_rope"), {qkv_, layer.headNorms, rope_},
                HeadNormParams{rows, H, D, 3 * E, e.eps}, 3,
                {MTLSizeMake(2 * H, rows, 1), threads(32)});
@@ -184,15 +185,15 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
         {qkv_, {qkv_, E * 2}, {qkv_, E * 4}, mixed_}, attention, 4,
         {MTLSizeMake(tiles(rows, tile), H, 1),
          threads(lanes_ ? SPLASH_DENSE_ATTENTION_LANE_THREADS : SPLASH_DENSE_ATTENTION_THREADS)});
-    recordDense(r, gpu_, "dense_residual", layer.out, mixed_, x_, rows);
+    nn::recordDense(r, gpu_, "dense_residual", layer.out, mixed_, x_, rows);
 
     norm(r, layer.normConv, rows);
-    recordDense(r, gpu_, "dense_glu", layer.glu, normed_, mixed_, rows);
+    nn::recordDense(r, gpu_, "dense_glu", layer.glu, normed_, mixed_, rows);
     r.dispatch(gpu_.pipeline("depthwise_silu"),
                {mixed_, layer.depthwise, layer.alpha, layer.beta, normed_},
                DepthwiseParams{rows, E, e.convKernel}, 5,
                {MTLSizeMake(E / 4 / 32, rows, 1), threads(32)});
-    recordDense(r, gpu_, "dense_residual", layer.pointwise, normed_, x_, rows);
+    nn::recordDense(r, gpu_, "dense_residual", layer.pointwise, normed_, x_, rows);
 
     feedForward(r, layer.gate2, layer.down2, layer.norm2, rows);
     for (const Tap &tap : taps)
@@ -202,10 +203,10 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
   }
 
   norm(r, finalNorm_, rows);
-  recordDense(r, gpu_, "dense_plain", bridge_, normed_, projected_, rows);
+  nn::recordDense(r, gpu_, "dense_plain", bridge_, normed_, projected_, rows);
   const uint64_t stride = uint64_t(d.heads) * kEncoderCapacity * d.headDim * 2;
   for (uint32_t l = 0; l < d.layers; ++l) {
-    recordDense(r, gpu_, "dense_plain", crossKeyValue_[l], projected_, cross_, rows);
+    nn::recordDense(r, gpu_, "dense_plain", crossKeyValue_[l], projected_, cross_, rows);
     r.dispatch(gpu_.pipeline("cross_store"),
                {cross_,
                 crossKeyNorm_[l],

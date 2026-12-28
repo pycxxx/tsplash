@@ -1,4 +1,4 @@
-#include "cohere/dense.hpp"
+#include "nn/dense.hpp"
 
 #include "params.h"
 
@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 namespace {
 
 // One output's weights to int8. Returns the scale, chosen for the least squared error
@@ -109,4 +109,4 @@ void recordDense(Recorder &recorder, Gpu &gpu, const std::string &kernel, const 
        MTLSizeMake(128, 1, 1)});
 }
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn

@@ -19,7 +19,7 @@ Gpu::Gpu() {
   // Compiled once and then cached by macOS.
   MTLCompileOptions *options = [MTLCompileOptions new];
   options.languageVersion = MTLLanguageVersion4_0;
-  for (const char *name : {"encoder", "decoder", "dense_attention"}) {
+  for (const char *name : {"encoder", "decoder", "draft", "dense_attention"}) {
     unsigned long size = 0;
     const uint8_t *bytes = getsectiondata(&_mh_execute_header, "__METAL", name, &size);
     if (!bytes) throw std::runtime_error("the executable carries no Metal kernels");

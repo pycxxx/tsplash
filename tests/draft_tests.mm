@@ -3,15 +3,15 @@
 //
 //   build/draft_tests MODEL DRAFT
 
-#include "cohere/decoder.hpp"
-#include "cohere/encoder.hpp"
+#include "cohere/config.hpp"
+#include "nn/decoder.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 
 struct DecoderProbe {
   Decoder &decoder;
@@ -28,7 +28,7 @@ struct DecoderProbe {
 
   // The draft's keys and values of the tokens so far, eight at a time.
   void fillContext(const Safetensors &parity, const std::string &name, uint32_t position) {
-    const uint32_t width = decoder.config_.decoder.width;
+    const uint32_t width = decoder.config_.width;
     const auto &fuse = decoder.draft_->fuse;
     std::vector<std::vector<float>> outputs;
     for (size_t i = 0; i < fuse.size(); ++i)
@@ -56,7 +56,7 @@ struct DecoderProbe {
   // Returns whether the case passed.
   // Quantised weights may pick another of two close proposals.
   bool check(const Safetensors &parity, const std::string &name, double tolerance, bool exact) {
-    const auto &d = decoder.config_.decoder;
+    const auto &d = decoder.config_;
     const Decoder::Draft &draft = *decoder.draft_;
     const auto integer = [&](const char *key, size_t i = 0) {
       int32_t value;
@@ -86,7 +86,7 @@ struct DecoderProbe {
       frames = uint32_t(parity.get(name + "cross_k." + layer).shape[1]);
       for (uint64_t h = 0; h < d.heads; ++h)
         for (uint64_t i = 0; i < uint64_t(frames) * 128; ++i) {
-          const uint64_t at = (cache * d.heads + h) * kEncoderCapacity * 128 + i;
+          const uint64_t at = (cache * d.heads + h) * d.crossRows * 128 + i;
           static_cast<__fp16 *>(decoder.crossKeys_.contents)[at] = ck[h * frames * 128 + i];
           static_cast<uint16_t *>(decoder.crossValues_.contents)[at] =
               bf16FromFloat(cv[h * frames * 128 + i]);
@@ -134,11 +134,11 @@ struct DecoderProbe {
   }
 };
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn
 
 int main(int argc, char **argv) {
   using namespace tsplash;
-  using namespace tsplash::cohere;
+  using namespace tsplash::nn;
   if (argc != 3) {
     std::fprintf(stderr, "usage: draft_tests MODEL DRAFT\n");
     return 2;
@@ -150,11 +150,12 @@ int main(int argc, char **argv) {
       const bool int8 = format == WeightFormat::Int8;
       std::printf("%s\n", int8 ? "int8" : "bf16");
       Gpu gpu;
-      const Config config = readConfig(model / "config.json");
+      const DecoderConfig config = cohere::readConfig(model / "config.json").decoder;
       const Safetensors weights(model / "model.safetensors");
       const Safetensors draft(path / "model.safetensors"), parity(path / "parity.safetensors");
-      Decoder decoder(gpu, config, weights, format);
-      decoder.setDraft(readDraftConfig(path / "config.json", config), draft, 31);
+      Decoder decoder(gpu, config, weights, "transf_decoder._decoder.", format);
+      decoder.setDraft(readDraftConfig(path / "config.json", "cohere_asr_v2_dflash", config), draft,
+                       31);
       decoder.reserve(1);
       DecoderProbe probe{decoder, gpu};
       for (const char *name : {"first.", "middle."})

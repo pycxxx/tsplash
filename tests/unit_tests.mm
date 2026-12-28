@@ -2,11 +2,11 @@
 // Transformers code (tests/make_reference.py).
 
 #include "cohere/aligner.hpp"
-#include "cohere/dense.hpp"
 #include "cohere/features.hpp"
-#include "cohere/matvec.hpp"
 #include "cohere/tokenizer.hpp"
 #include "core/safetensors.hpp"
+#include "nn/dense.hpp"
+#include "nn/matvec.hpp"
 
 #import <Foundation/Foundation.h>
 
@@ -19,6 +19,7 @@
 
 using namespace tsplash;
 using namespace tsplash::cohere;
+using namespace tsplash::nn;
 
 namespace {
 

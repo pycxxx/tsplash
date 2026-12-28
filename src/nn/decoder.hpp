@@ -1,16 +1,18 @@
 #pragma once
-// The Transformer decoder on the GPU: greedy decoding of several streams at once.
+// A Transformer decoder with cross-attention on the GPU: greedy decoding of
+// several streams at once. RMS norms before each sublayer, grouped-query
+// self-attention with rotary positions, normalised queries and keys, SwiGLU, and
+// an output projection tied to the embedding.
 
-#include "cohere/config.hpp"
-#include "cohere/draft.hpp"
-#include "cohere/matvec.hpp"
 #include "core/safetensors.hpp"
+#include "nn/draft.hpp"
+#include "nn/matvec.hpp"
 
 #include <optional>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 
-// The checkpoint's generation limit, prompt included.
+// A stream's tokens at most, prompt included.
 inline constexpr uint32_t kMaxPositions = 512;
 inline constexpr uint32_t kCachePositions = TS_CACHE_POSITIONS;
 
@@ -23,7 +25,10 @@ struct Stream {
 
 class Decoder {
 public:
-  Decoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format);
+  // The tensors are PREFIXembedding.token_embedding.weight, PREFIXfinal_norm.weight
+  // and PREFIXlayers.N.{self_attention,cross_attention,ffn}.*.
+  Decoder(Gpu &gpu, const DecoderConfig &config, const Safetensors &weights,
+          const std::string &prefix, WeightFormat format);
 
   // Decodes speculatively from now on, with this many proposals a pass (0: a
   // good number for this engine). The tokens stay those of plain greedy
@@ -85,7 +90,7 @@ private:
   void recordCommit(Recorder &recorder, uint32_t slots, uint32_t checked, uint32_t dispatches);
 
   Gpu &gpu_;
-  Config config_;
+  DecoderConfig config_;
   WeightFormat format_;
   std::vector<Layer> layers_;
   Projection head_;
@@ -99,4 +104,4 @@ private:
   id<MTLBuffer> fused_, convolved_, dynamic_, draftHidden_, logits_, gates_, top_;
 };
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn

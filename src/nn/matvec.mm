@@ -1,4 +1,4 @@
-#include "cohere/matvec.hpp"
+#include "nn/matvec.hpp"
 
 #include "core/safetensors.hpp"
 
@@ -6,7 +6,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 
 Projection makeProjection(Gpu &gpu, std::span<const std::vector<float>> matrices, uint32_t inputs,
                           WeightFormat format, std::span<const float> inputNorm, float eps) {
@@ -90,4 +90,4 @@ void recordMatvec(Recorder &recorder, Gpu &gpu, const Projection &projection, Ma
                     overlap);
 }
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn

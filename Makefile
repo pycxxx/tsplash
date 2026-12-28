@@ -19,7 +19,7 @@ CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -Wall -Wextra -Wshadow -Werror \
 FRAMEWORKS := -framework Metal -framework Foundation -framework Accelerate \
   -framework AudioToolbox -framework CoreFoundation
 
-KERNELS := encoder decoder dense_attention
+KERNELS := encoder decoder draft dense_attention
 SOURCES := $(KERNELS:%=$(BUILD)/%.metal)
 LIBRARY := $(filter-out src/main.mm,$(wildcard src/*.mm src/*/*.mm src/*/*.cpp))
 OBJECTS := $(patsubst %,$(BUILD)/%.o,$(LIBRARY))

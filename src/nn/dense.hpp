@@ -1,14 +1,14 @@
 #pragma once
 // The encoder's projections, for many rows at a time (kernels/encoder.metal: dense).
 
-#include "cohere/matvec.hpp"
 #include "core/gpu.hpp"
 #include "core/safetensors.hpp"
+#include "nn/matvec.hpp"
 
 #include <initializer_list>
 #include <string>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 
 struct Dense {
   id<MTLBuffer> weight, bias, scales; // no bias or scales: nil
@@ -26,4 +26,4 @@ Dense makeDense(Gpu &gpu, const Safetensors &weights, std::initializer_list<std:
 void recordDense(Recorder &recorder, Gpu &gpu, const std::string &kernel, const Dense &dense,
                  Slice input, Slice output, uint32_t rows, float scale = 1.0F);
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn

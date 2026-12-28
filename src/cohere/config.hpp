@@ -1,4 +1,6 @@
 #pragma once
+#include "nn/config.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -11,12 +13,7 @@ struct Config {
     float eps;
     double ropeTheta;
   } encoder;
-  struct Decoder {
-    uint32_t width, layers, heads, kvHeads, headDim, inner, vocabulary;
-    float eps;
-    double ropeTheta;
-  } decoder;
-  uint32_t eos;
+  nn::DecoderConfig decoder;
   struct Alignment {                  // the word timestamp heads; no vocabulary: none
     uint32_t ctcLayer, boundaryLayer; // the encoder blocks whose outputs they read
     uint32_t vocabulary, width, kernel;

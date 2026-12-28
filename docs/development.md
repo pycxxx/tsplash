@@ -53,9 +53,10 @@ Splash keep its format.
 | Path | Contents |
 | --- | --- |
 | `src/asr_model.hpp` | The interface a model implements; `asr_model.mm` picks one by `model_type` |
-| `src/cohere/` | Cohere Transcribe 2: features, encoder, decoder, draft, tokenizer, word times |
+| `src/cohere/` | Cohere Transcribe 2: configuration, features, encoder, tokenizer, word times |
+| `src/nn/` | What other models can share: projections, the Transformer decoder, the draft |
 | `src/core/` | Metal, and safetensors, JSON and audio files |
-| `kernels/` | Metal kernels; `kernels/splash/` holds those copied from Splash |
+| `kernels/` | Metal kernels, `decoder.metal` and `draft.metal` for `src/nn/`; `kernels/splash/` holds those copied from Splash |
 
 ## Sources and licence
 

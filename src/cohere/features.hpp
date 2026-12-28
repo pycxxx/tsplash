@@ -2,7 +2,7 @@
 // The feature extractor of Cohere Transcribe 2, as Transformers'
 // CohereAsrFeatureExtractor computes it, its deterministic dither included.
 
-#include "core/wav.hpp"
+#include "core/audio.hpp"
 
 #include <cstdint>
 #include <span>

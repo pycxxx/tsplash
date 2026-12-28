@@ -1,6 +1,4 @@
-#include "cohere/decoder.hpp"
-
-#include "cohere/encoder.hpp"
+#include "nn/decoder.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +6,7 @@
 #include <deque>
 #include <stdexcept>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 namespace {
 
 constexpr uint32_t kPromptRows = 8; // the longest prompt
@@ -24,7 +22,7 @@ MTLSize splitLanes() { return MTLSizeMake(TS_SPLITS * TS_LANES, 1, 1); }
 
 Decoder::Layer Decoder::loadLayer(const Safetensors &weights, const std::string &p, uint32_t cache,
                                   bool norms) {
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const uint64_t W = d.width, kv = uint64_t(d.kvHeads) * d.headDim;
   const auto floats = [&](const std::string &name, std::vector<uint64_t> shape) {
     return weights.get(p + name + ".weight", shape).floats();
@@ -57,18 +55,19 @@ Decoder::Layer Decoder::loadLayer(const Safetensors &weights, const std::string 
   return layer;
 }
 
-Decoder::Decoder(Gpu &gpu, const Config &config, const Safetensors &weights, WeightFormat format)
+Decoder::Decoder(Gpu &gpu, const DecoderConfig &config, const Safetensors &weights,
+                 const std::string &prefix, WeightFormat format)
     : gpu_(gpu), config_(config), format_(format) {
-  const auto &d = config.decoder;
-  const std::string root = "transf_decoder._decoder.";
+  const auto &d = config;
   for (uint32_t l = 0; l < d.layers; ++l)
-    layers_.push_back(loadLayer(weights, root + "layers." + std::to_string(l) + ".", l, true));
+    layers_.push_back(loadLayer(weights, prefix + "layers." + std::to_string(l) + ".", l, true));
   const TensorView &table =
-      weights.get(root + "embedding.token_embedding.weight", {d.vocabulary, d.width});
+      weights.get(prefix + "embedding.token_embedding.weight", {d.vocabulary, d.width});
   embedding_ = gpu.buffer(table.bytes.data(), table.bytes.size());
   const std::vector<float> head[] = {table.floats()};
   head_ = makeProjection(gpu, head, d.width, format);
-  norm_ = gpu.buffer(weights.get(root + "final_norm.weight", {d.width}).bytes.data(), d.width * 2);
+  norm_ =
+      gpu.buffer(weights.get(prefix + "final_norm.weight", {d.width}).bytes.data(), d.width * 2);
 
   rope_ = gpu.buffer(uint64_t(kCachePositions) * d.headDim / 2 * 8);
   auto *angles = static_cast<float *>(rope_.contents);
@@ -81,7 +80,7 @@ Decoder::Decoder(Gpu &gpu, const Config &config, const Safetensors &weights, Wei
 }
 
 void Decoder::setDraft(const DraftConfig &config, const Safetensors &weights, uint32_t proposals) {
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const auto copy = [&](const std::string &name, std::vector<uint64_t> shape) {
     const TensorView &view = weights.get(name, shape);
     if (view.dtype != "BF16") throw std::runtime_error("the draft's " + name + " is not BF16");
@@ -137,9 +136,9 @@ uint32_t Decoder::cacheLayers() const {
 void Decoder::reserve(uint32_t streams) {
   if (streams <= streams_) return;
   streams_ = streams;
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const uint64_t self = uint64_t(cacheLayers()) * d.kvHeads * kCachePositions * d.headDim * 4;
-  const uint64_t cross = uint64_t(d.layers) * d.heads * kEncoderCapacity * d.headDim * 2;
+  const uint64_t cross = uint64_t(d.layers) * d.heads * d.crossRows * d.headDim * 2;
   selfKeys_ = gpu_.buffer(self * streams);
   selfValues_ = gpu_.buffer(self * streams);
   crossKeys_ = gpu_.buffer(cross * streams);
@@ -180,7 +179,7 @@ Slice Decoder::crossValues(uint32_t stream) const {
 void Decoder::recordSelfAttention(Recorder &r, const Layer &layer, id<MTLBuffer> input,
                                   uint32_t rows, uint32_t run, id<MTLBuffer> table, bool wholeRun,
                                   bool overlap) {
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const uint32_t tile = run > 1 ? TS_ATTENTION_ROWS : 1;
   const uint32_t groups = rows / run * ((run + tile - 1) / tile);
   const uint32_t each = d.kvHeads * kCachePositions * d.headDim;
@@ -206,12 +205,12 @@ void Decoder::recordSelfAttention(Recorder &r, const Layer &layer, id<MTLBuffer>
 void Decoder::recordCrossAttention(Recorder &r, const Layer &layer, uint32_t cache,
                                    id<MTLBuffer> input, uint32_t rows, uint32_t run,
                                    id<MTLBuffer> table) {
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const uint32_t tile = run > 1 ? TS_ATTENTION_ROWS : 1;
   const uint32_t groups = rows / run * ((run + tile - 1) / tile);
-  const uint32_t each = d.heads * kEncoderCapacity * d.headDim;
+  const uint32_t each = d.heads * d.crossRows * d.headDim;
   const DecoderAttentionParams params{
-      rows,         d.heads, d.heads, d.headDim, kEncoderCapacity, each * d.layers,
+      rows,         d.heads, d.heads, d.headDim, d.crossRows, each * d.layers,
       each * cache, run,     false,   d.eps};
   recordMatvec(r, gpu_, layer.crossQuery, Matvec::Store, input, qkv_, rows);
   r.dispatch(gpu_.pipeline(run > 1 ? "cross_attention_4" : "cross_attention_1"),
@@ -222,13 +221,12 @@ void Decoder::recordCrossAttention(Recorder &r, const Layer &layer, uint32_t cac
 void Decoder::recordNorm(Recorder &r, id<MTLBuffer> weight, Slice from, id<MTLBuffer> to,
                          uint32_t rows) {
   r.dispatch(gpu_.pipeline("final_norm"), {from, weight, to},
-             NormParams{rows, config_.decoder.width, config_.decoder.eps}, 3,
-             {MTLSizeMake(rows, 1, 1), lanes()});
+             NormParams{rows, config_.width, config_.eps}, 3, {MTLSizeMake(rows, 1, 1), lanes()});
 }
 
 void Decoder::recordTarget(Recorder &r, uint32_t rows, uint32_t run, uint32_t outputs,
                            id<MTLBuffer> table, id<MTLBuffer> tokens) {
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   r.dispatch(gpu_.pipeline("embed"), {embedding_, tokens, x_}, d.width / 4, 3,
              {MTLSizeMake(d.width / 128, rows, 1), lanes()});
   bool fused = false, overlap = false;
@@ -255,7 +253,7 @@ void Decoder::recordTarget(Recorder &r, uint32_t rows, uint32_t run, uint32_t ou
 
 void Decoder::recordContext(Recorder &r, uint32_t rows, id<MTLBuffer> table) {
   // Rows of rejected proposals too: the draft's next block overwrites them.
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const uint32_t each = d.kvHeads * kCachePositions * d.headDim;
   for (const DraftLayer &layer : draft_->layers) {
     const DecoderAttentionParams params{rows,
@@ -276,7 +274,7 @@ void Decoder::recordContext(Recorder &r, uint32_t rows, id<MTLBuffer> table) {
 }
 
 void Decoder::recordDraft(Recorder &r, uint32_t slots) {
-  const auto &d = config_.decoder;
+  const auto &d = config_;
   const Draft &draft = *draft_;
   const uint32_t run = 1 + draft.proposals, rows = slots * run;
   const DraftParams params{slots,        draft.proposals,         d.width,
@@ -319,7 +317,7 @@ void Decoder::recordDraft(Recorder &r, uint32_t slots) {
 void Decoder::recordCommit(Recorder &r, uint32_t slots, uint32_t checked, uint32_t dispatches) {
   r.dispatch(gpu_.pipeline("commit"),
              {candidates_, table_, tokens_, outputs_, ended_, dispatches_, {}, counts_},
-             CommitParams{slots, config_.decoder.vocabulary / argmaxColumns(head_),
+             CommitParams{slots, config_.vocabulary / argmaxColumns(head_),
                           draft_ ? draft_->proposals : 0, checked, config_.eos, kMaxPositions,
                           kMaxPositions, dispatches},
              6, {MTLSizeMake(1, 1, 1), lanes()});
@@ -420,4 +418,4 @@ double Decoder::greedy(std::span<const uint32_t> prompt, std::vector<Stream> &st
   return (last - first) * 1e3;
 }
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn

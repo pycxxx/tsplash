@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 
 enum class WeightFormat { Bf16, Int8 };
 enum class Matvec { Store = 0, Residual = 1, Swiglu = 2, Argmax = 3 };
@@ -37,4 +37,4 @@ inline uint32_t argmaxColumns(const Projection &p) { return p.accelerated ? 32 :
 void recordMatvec(Recorder &recorder, Gpu &gpu, const Projection &projection, Matvec kind,
                   Slice input, Slice output, uint32_t rows, bool overlap = false);
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn

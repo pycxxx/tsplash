@@ -1,4 +1,4 @@
-#include "cohere/draft.hpp"
+#include "nn/draft.hpp"
 
 #include "core/json.hpp"
 
@@ -8,9 +8,10 @@
 #include <stdexcept>
 #include <string>
 
-namespace tsplash::cohere {
+namespace tsplash::nn {
 
-DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &target) {
+DraftConfig readDraftConfig(const std::filesystem::path &file, const std::string &modelType,
+                            const DecoderConfig &target) {
   @autoreleasepool {
     NSDictionary *root = readJson(file);
     const auto fail = [&](const std::string &what) {
@@ -21,10 +22,10 @@ DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &tar
         fail(std::string(key.UTF8String) + " is missing");
       return [from[key] doubleValue];
     };
-    if (![root[@"model_type"] isEqual:@"cohere_asr_v2_dflash"]) fail("unknown model_type");
+    if (![root[@"model_type"] isEqual:@(modelType.c_str())]) fail("unknown model_type");
     if (number(root, @"format_version") != 2)
       fail("its format_version is not 2, the one this tsplash reads");
-    const auto &d = target.decoder;
+    const DecoderConfig &d = target;
     if (number(root[@"target"], @"num_hidden_layers") != d.layers)
       fail("was trained for another model");
     const auto same = [&](NSString *key, double value) {
@@ -68,4 +69,4 @@ DraftConfig readDraftConfig(const std::filesystem::path &file, const Config &tar
   }
 }
 
-} // namespace tsplash::cohere
+} // namespace tsplash::nn
