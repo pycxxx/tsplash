@@ -23,20 +23,31 @@ struct TranscribeOptions {
   std::string language; // empty: the model detects it
   bool clean = false;   // leave out fillers and repetitions
   uint32_t batch = 8;   // chunks decoded together
+  bool timestamps = false; // time each word
 };
 
-// Milliseconds of one call. Encoder and decoder are GPU time spans.
+// Milliseconds of one call. Encoder and decoder are GPU time spans; alignment is
+// what is left of timing the words after decoding.
 struct Timing {
-  double features = 0, encoder = 0, decoder = 0, total = 0;
+  double features = 0, encoder = 0, decoder = 0, alignment = 0, total = 0;
   uint32_t passes = 0;           // over the target, summed over the chunks
   uint32_t draftedTokens = 0;    // proposed by the draft
   uint32_t acceptedTokens = 0;   // of those, kept
+};
+
+// In Chinese and Japanese a token, mostly a character. Punctuation of its own
+// has no time and is left out.
+struct Word {
+  std::string text;
+  double start, end; // seconds
 };
 
 struct Transcript {
   std::string text;
   std::vector<uint32_t> tokens; // of all chunks, without end tokens
   bool truncated = false;       // a chunk reached the model's token limit
+  std::vector<Word> words;      // with TranscribeOptions::timestamps
+  uint32_t untimedChunks = 0;   // whose text is too long for their audio to time
 };
 
 class AsrModel {

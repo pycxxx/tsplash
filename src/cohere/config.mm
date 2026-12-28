@@ -89,6 +89,20 @@ Config readConfig(const std::filesystem::path &file) {
         c.decoder.heads % c.decoder.kvHeads || c.decoder.inner % 128 ||
         c.decoder.vocabulary % 128)
       throw std::runtime_error("config.json: unsupported decoder dimensions");
+
+    if (NSDictionary *heads = root[@"alignment_head_config"]) {
+      auto &a = c.alignment;
+      a.ctcLayer = uint32_t(number(heads, @"word_timestamp_layer"));
+      a.boundaryLayer = uint32_t(number(heads, @"word_boundary_layer"));
+      a.vocabulary = uint32_t(number(heads, @"vocab_size"));
+      a.width = uint32_t(number(heads, @"hidden_size"));
+      a.kernel = uint32_t(number(heads, @"kernel_size"));
+      for (NSNumber *dilation in heads[@"word_boundary_dilations"])
+        a.dilations.push_back(dilation.unsignedIntValue);
+      require(heads, @"hidden_act", @"gelu");
+      if (a.ctcLayer >= c.encoder.layers || a.boundaryLayer >= c.encoder.layers || !(a.kernel % 2))
+        throw std::runtime_error("config.json: unsupported alignment heads");
+    }
     return c;
   }
 }

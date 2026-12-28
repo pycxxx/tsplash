@@ -16,7 +16,7 @@ One recording at a time, on 2026-12-28:
 Medians of 9 runs, the engines taking turns, without loading; every engine gave the same text. 100% faster is half the
 time. All use 8-bit weights: transcribe.cpp `fcdf11ce` with Q8_0, and mlx-audio 0.6.13 (MLX 0.33.0) with
 `mlx-community`'s 8-bit conversions, which were faster than BF16 (404.3, 271.5, 196.0 and 128.1 ms). mlx-audio has word
-timestamps, which tsplash does not; they were off.
+timestamps too; they were off in both.
 
 The same WAV file, 40 min 10 s, timed as a whole command with loading; the mean of 2 runs:
 

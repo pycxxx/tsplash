@@ -1,11 +1,13 @@
 // Tests that need no model. References in tests/data come from the official
 // Transformers code (tests/make_reference.py).
 
+#include "cohere/aligner.hpp"
 #include "cohere/dense.hpp"
 #include "cohere/features.hpp"
 #include "cohere/matvec.hpp"
 #include "cohere/tokenizer.hpp"
 #include "core/safetensors.hpp"
+#include "core/srt.hpp"
 
 #import <Foundation/Foundation.h>
 
@@ -294,6 +296,96 @@ void testDense(const std::filesystem::path &directory) {
     }
 }
 
+// Both searches of the aligner against trying everything.
+void testAlignment() {
+  std::mt19937 random(1);
+  std::uniform_real_distribution<float> any(-3, 0);
+  bool labels = true, boundaries = true;
+  for (int trial = 0; trial < 300; ++trial) {
+    const size_t rows = 1 + random() % 7, classes = 3, count = 1 + random() % 3;
+    std::vector<float> scores(rows * classes);
+    for (float &score : scores) score = any(random);
+    std::vector<uint32_t> want(count);
+    for (uint32_t &label : want) label = random() % 2;
+    double best = -1e9;
+    std::vector<std::pair<int, int>> spans;
+    size_t paths = 1;
+    for (size_t i = 0; i < rows; ++i) paths *= classes;
+    for (size_t path = 0; path < paths; ++path) {
+      std::vector<uint32_t> spelled;
+      std::vector<std::pair<int, int>> runs;
+      double sum = 0;
+      uint32_t last = 2;
+      for (size_t row = 0, rest = path; row < rows; ++row, rest /= classes) {
+        const uint32_t c = rest % classes;
+        sum += double(scores[row * classes + c]);
+        if (c != 2 && c != last) {
+          spelled.push_back(c);
+          runs.push_back({int(row), 0});
+        }
+        if (c != 2) runs.back().second = int(row) + 1;
+        last = c;
+      }
+      if (spelled == want && sum > best) {
+        best = sum;
+        spans = runs;
+      }
+    }
+    labels &= alignLabels(scores, classes, want) == spans;
+
+    const int frames = 9, window = 3, shortest = 2;
+    std::vector<double> starts, ends;
+    for (int i = 0; i < frames; ++i) {
+      starts.push_back(double(any(random)));
+      ends.push_back(double(any(random)));
+    }
+    const std::vector<std::pair<int, int>> anchors = {{1, 3}, {int(3 + random() % 3), 8}};
+    best = -1e9;
+    std::vector<std::pair<int, int>> placed;
+    const auto value = [&](const std::vector<double> &of, int at, int anchor) {
+      return std::abs(at - anchor) > window ? -1e9 : of[size_t(at)] - 0.05 * std::abs(at - anchor);
+    };
+    for (int a = 0; a < frames; ++a)
+      for (int b = a + shortest; b < frames; ++b)
+        for (int c = b; c < frames; ++c)
+          for (int d = c + shortest; d < frames; ++d) {
+            const double sum = value(starts, a, anchors[0].first) + value(ends, b, anchors[0].second) +
+                               value(starts, c, anchors[1].first) + value(ends, d, anchors[1].second);
+            if (sum > best) {
+              best = sum;
+              placed = {{a, b}, {c, d}};
+            }
+          }
+    boundaries &= placeBoundaries(starts, ends, anchors, window, 0.05, shortest) == placed;
+  }
+  check(labels, "label alignment finds the best path");
+  check(boundaries, "word boundaries are placed best");
+  check(placeBoundaries(std::vector<double>(4), std::vector<double>(4),
+                        std::vector<std::pair<int, int>>{{0, 2}, {2, 4}}, 48, 0.05, 6).empty(),
+        "no boundaries where the words do not fit");
+}
+
+void testSubtitles() {
+  Transcript t;
+  t.text = "One, two. \"Three\" four";
+  t.words = {{"One,", 0, 0.5}, {"two.", 0.5, 1}, {"\"Three\"", 1, 1.5}, {"four", 3661.25, 3670}};
+  check(srt(t) == "1\n00:00:00,000 --> 00:00:01,000\nOne, two.\n\n"
+                  "2\n00:00:01,000 --> 00:00:01,500\n\"Three\"\n\n"
+                  "3\n01:01:01,250 --> 01:01:03,250\nfour\n\n",
+        "subtitles break at sentences and pauses");
+  t = {};
+  double at = 0;
+  for (const char *c : {"我", "们", "今", "天", "在", "航", "空", "公", "司", "工", "作", "的", "时",
+                        "候", "认", "识", "了", "很", "多", "朋", "友", "和", "同", "事"}) {
+    t.text += c;
+    t.words.push_back({c, at, at + 0.2});
+    at += 0.2;
+  }
+  const std::string got = srt(t);
+  check(got.find("\n\n2\n") != got.npos && got.find("\n\n3\n") == got.npos,
+        "a long Chinese line is halved");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -312,6 +404,8 @@ int main(int argc, char **argv) {
     testDense(directory);
     std::filesystem::remove_all(directory);
     testProjections();
+    testAlignment();
+    testSubtitles();
     std::printf("%d failed\n", failures);
     return failures != 0;
   }

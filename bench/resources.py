@@ -34,7 +34,7 @@ def monitored(command):
 
 def tsplash(args, language, audio, batch, repeat, extra):
     return monitored([ROOT / "build/tsplash", "--model", args.model, "--language", language, "--batch", str(batch),
-                      "--repeat", str(repeat), "--json", *extra, *[audio] * batch])
+                      "--repeat", str(repeat), "--format=json", *extra, *[audio] * batch])
 
 
 def transcribe_cpp(args, language, audio, batch, repeat, _):

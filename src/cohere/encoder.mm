@@ -149,7 +149,7 @@ void Encoder::feedForward(Recorder &recorder, const Dense &gate, const Dense &do
 }
 
 void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint32_t frames,
-                     Slice keys, Slice values) {
+                     Slice keys, Slice values, std::span<const Tap> taps) {
   const auto &e = config_.encoder;
   const auto &d = config_.decoder;
   constexpr uint32_t C = 256;
@@ -169,7 +169,8 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
   recordDense(r, gpu_, "dense_plain_f32", flatten_, imageA_, x_, rows);
 
   const uint32_t D = e.headDim, H = e.heads, E = e.width;
-  for (const Layer &layer : layers_) {
+  for (uint32_t l = 0; l < e.layers; ++l) {
+    const Layer &layer = layers_[l];
     feedForward(r, layer.gate1, layer.down1, layer.norm1, rows);
 
     norm(r, layer.normAttention, rows);
@@ -197,6 +198,10 @@ void Encoder::record(id<MTLCommandBuffer> commands, id<MTLBuffer> features, uint
     recordDense(r, gpu_, "dense_residual", layer.pointwise, normed_, x_, rows);
 
     feedForward(r, layer.gate2, layer.down2, layer.norm2, rows);
+    for (const Tap &tap : taps)
+      if (tap.layer == l)
+        r.dispatch(gpu_.pipeline("copy_rows"), {x_, tap.rows}, CopyParams{E / 4}, 2,
+                   {MTLSizeMake(E / 4 / 32, rows, 1), threads(32)});
   }
 
   norm(r, finalNorm_, rows);

@@ -17,6 +17,11 @@ struct Config {
     double ropeTheta;
   } decoder;
   uint32_t eos;
+  struct Alignment { // the word timestamp heads; no vocabulary: none
+    uint32_t ctcLayer, boundaryLayer; // the encoder blocks whose outputs they read
+    uint32_t vocabulary, width, kernel;
+    std::vector<uint32_t> dilations;
+  } alignment;
 };
 
 // Reads config.json; throws on anything this implementation does not compute.
