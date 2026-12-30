@@ -1,0 +1,23 @@
+# The crate is at the root, because it carries the sources that it builds.
+[package]
+name = "tsplash-sys"
+version = "0.2.1"
+edition = "2024"
+rust-version = "1.91"
+description = "Bindings to tsplash, a speech recognition engine for Apple silicon that runs Cohere Transcribe 2"
+license = "Apache-2.0"
+repository = "https://github.com/pycxxx/tsplash"
+readme = "rust/README.md"
+links = "tsplash"
+build = "rust/build.rs"
+include = ["/LICENSE", "/include/", "/kernels/", "/src/", "!/src/main.mm", "/tools/embed_kernels.py", "/rust/"]
+
+[lib]
+path = "rust/lib.rs"
+
+[[test]]
+name = "library"
+path = "rust/tests/library.rs"
+
+[build-dependencies]
+cc = "1.2"

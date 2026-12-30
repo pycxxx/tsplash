@@ -1,11 +1,14 @@
 #include "asr_model.hpp"
 
 #include "cohere/model.hpp"
+#include "core/gpu.hpp"
 #include "core/json.hpp"
 
 #include <stdexcept>
 
 namespace tsplash {
+
+bool supported() { return gpuSupported(); }
 
 std::unique_ptr<AsrModel> loadAsrModel(const std::filesystem::path &directory,
                                        const LoadOptions &options) {

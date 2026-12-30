@@ -3,13 +3,26 @@
 ## Build
 
 Needs macOS 26.4 or later and Xcode's command line tools. The kernels are embedded as source and compiled by macOS on
-first use, so no Metal toolchain is needed.
+first use, so no Metal toolchain is needed. The programs start on macOS 14 or later, but say there that they need 26.4.
 
 ```sh
 make                    # build/tsplash
 make install            # to PREFIX/bin, /usr/local by default
 make dist               # the package for a release
 ```
+
+## In other programs
+
+[include/tsplash.h](../include/tsplash.h) is a C interface that takes audio from memory. The crate `tsplash-sys`, whose
+manifest is `Cargo.toml`, builds the sources and offers the same to Rust. A program with it can run on macOS 14, where
+`tsplash_supported` returns false.
+
+```sh
+cargo test                                             # no model needed
+TSPLASH_MODEL=DIR TSPLASH_DRAFT=DIR cargo test         # also transcribes
+```
+
+A release raises the version in both `Makefile` and `Cargo.toml`.
 
 ## Word timestamps
 
@@ -55,6 +68,7 @@ Splash keep its format.
 
 | Path | Contents |
 | --- | --- |
+| `include/tsplash.h`, `src/c_api.mm` | The C interface for other programs, and `rust/` the crate |
 | `src/asr_model.hpp` | The interface a model implements; `asr_model.mm` picks one by `model_type` |
 | `src/cohere/` | Cohere Transcribe 2: configuration, features, encoder, tokenizer, word times |
 | `src/nn/` | What other models can share: projections, the Transformer decoder, the draft |

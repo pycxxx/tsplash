@@ -1,16 +1,32 @@
 #include "core/gpu.hpp"
 
+#include "core/kernels.hpp"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <mach-o/getsect.h>
-#include <mach-o/ldsyms.h>
 #include <mach/mach.h>
 #include <stdexcept>
 
 namespace tsplash {
 
+bool gpuSupported() {
+  if (@available(macOS 26.4, *)) {
+    @autoreleasepool {
+      return [MTLCreateSystemDefaultDevice() supportsFamily:MTLGPUFamilyMetal4];
+    }
+  }
+  return false;
+}
+
 Gpu::Gpu() {
+  if (@available(macOS 26.4, *))
+    open();
+  else
+    throw std::runtime_error("tsplash needs macOS 26.4 or later");
+}
+
+void Gpu::open() {
   device_ = MTLCreateSystemDefaultDevice();
   if (!device_) throw std::runtime_error("no Metal device");
   if (![device_ supportsFamily:MTLGPUFamilyMetal4])
@@ -21,12 +37,9 @@ Gpu::Gpu() {
   // Compiled once and then cached by macOS.
   MTLCompileOptions *options = [MTLCompileOptions new];
   options.languageVersion = MTLLanguageVersion4_0;
-  for (const char *name : {"encoder", "decoder", "draft", "dense_attention"}) {
-    unsigned long size = 0;
-    const uint8_t *bytes = getsectiondata(&_mh_execute_header, "__METAL", name, &size);
-    if (!bytes) throw std::runtime_error("the executable carries no Metal kernels");
-    NSString *source = [[NSString alloc] initWithBytes:bytes
-                                                length:size
+  for (const std::string_view kernels : kKernelSources) {
+    NSString *source = [[NSString alloc] initWithBytes:kernels.data()
+                                                length:kernels.size()
                                               encoding:NSUTF8StringEncoding];
     NSError *error = nil;
     id<MTLLibrary> library = [device_ newLibraryWithSource:source options:options error:&error];

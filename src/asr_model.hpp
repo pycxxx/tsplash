@@ -60,6 +60,9 @@ public:
                                              Timing *timing = nullptr) = 0;
 };
 
+// Whether this Mac can run models. Loading one throws otherwise.
+bool supported();
+
 std::unique_ptr<AsrModel> loadAsrModel(const std::filesystem::path &directory,
                                        const LoadOptions &options = {});
 
