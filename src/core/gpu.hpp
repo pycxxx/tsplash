@@ -21,9 +21,12 @@ struct Slice { // a buffer from a byte offset on
   Slice(id<MTLBuffer> b, NSUInteger o = 0) : buffer(b), offset(o) {}
 };
 
+// Whether this Mac has the system and the GPU that the kernels need.
+bool gpuSupported();
+
 class Gpu {
 public:
-  Gpu();
+  Gpu(); // throws if it is not supported
   id<MTLDevice> device() const { return device_; }
   // Whether the GPU cores have neural accelerators (M5 on). The environment
   // variable TSPLASH_NO_ACCELERATORS turns their kernels off, to test the rest.
@@ -41,6 +44,7 @@ public:
   uint64_t available() const;
 
 private:
+  void open() API_AVAILABLE(macos(26.4));
   id<MTLDevice> device_;
   bool accelerators_;
   id<MTLCommandQueue> queue_;

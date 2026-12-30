@@ -12,24 +12,23 @@ VERSION := 0.2.1
 PREFIX := /usr/local
 CXX := xcrun clang++
 BUILD := build
-MACOS := 26.4
+# The oldest macOS whose programs can carry the library. Running models needs 26.4.
+MACOS := 14.0
 
 CXXFLAGS := -std=c++20 -O2 -g -fobjc-arc -Wall -Wextra -Wshadow -Werror \
-  -mmacosx-version-min=$(MACOS) -DACCELERATE_NEW_LAPACK -Isrc -Ikernels
+  -mmacosx-version-min=$(MACOS) -DACCELERATE_NEW_LAPACK -Iinclude -Isrc -Ikernels
 FRAMEWORKS := -framework Metal -framework Foundation -framework Accelerate \
   -framework AudioToolbox -framework CoreFoundation
 
-KERNELS := encoder decoder draft dense_attention
-SOURCES := $(KERNELS:%=$(BUILD)/%.metal)
+KERNELS := $(addprefix kernels/,encoder.metal decoder.metal draft.metal splash/dense_attention.metal)
 LIBRARY := $(filter-out src/main.mm,$(wildcard src/*.mm src/*/*.mm src/*/*.cpp))
-OBJECTS := $(patsubst %,$(BUILD)/%.o,$(LIBRARY))
-LINK = $(CXX) $(CXXFLAGS) $(filter %.o,$^) $(FRAMEWORKS) \
-  $(foreach k,$(KERNELS),-Wl,-sectcreate,__METAL,$(k),$(BUILD)/$(k).metal) -o $@
+OBJECTS := $(patsubst %,$(BUILD)/%.o,$(LIBRARY)) $(BUILD)/kernels.o
+LINK = $(CXX) $(CXXFLAGS) $(filter %.o,$^) $(FRAMEWORKS) -o $@
 
 .PHONY: all install dist test model-test format lint clean
 all: $(BUILD)/tsplash
 
-$(BUILD)/tsplash: $(OBJECTS) $(BUILD)/src/main.mm.o $(SOURCES)
+$(BUILD)/tsplash: $(OBJECTS) $(BUILD)/src/main.mm.o
 	$(LINK)
 
 $(BUILD)/src/main.mm.o: CXXFLAGS += -DTSPLASH_VERSION='"$(VERSION)"'
@@ -50,7 +49,7 @@ dist: $(BUILD)/tsplash
 	COPYFILE_DISABLE=1 tar -czf $(BUILD)/$(DIST).tar.gz -C $(BUILD) $(DIST)
 	shasum -a 256 $(BUILD)/$(DIST).tar.gz
 
-$(BUILD)/%_tests: $(OBJECTS) $(BUILD)/tests/%_tests.mm.o $(SOURCES)
+$(BUILD)/%_tests: $(OBJECTS) $(BUILD)/tests/%_tests.mm.o
 	$(LINK)
 
 # For bench/resources.py.
@@ -61,12 +60,11 @@ $(BUILD)/monitor.dylib: bench/monitor.mm
 .SECONDARY:
 
 HEADERS := $(wildcard kernels/*.h kernels/splash/*.h)
-$(BUILD)/%.metal: kernels/%.metal $(HEADERS)
+$(BUILD)/kernels.cpp: tools/embed_kernels.py $(KERNELS) $(HEADERS)
 	@mkdir -p $(@D)
-	python3 tools/inline_includes.py $< $@
-$(BUILD)/%.metal: kernels/splash/%.metal $(HEADERS)
-	@mkdir -p $(@D)
-	python3 tools/inline_includes.py $< $@
+	python3 tools/embed_kernels.py $@ $(KERNELS)
+$(BUILD)/kernels.o: $(BUILD)/kernels.cpp
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: %
 	@mkdir -p $(@D)
@@ -82,7 +80,7 @@ model-test: $(BUILD)/model_tests $(BUILD)/draft_tests
 	$(BUILD)/model_tests "$(MODEL)" --weights bf16 $(if $(DRAFT),--draft "$(DRAFT)")
 	$(if $(DRAFT),$(BUILD)/draft_tests "$(MODEL)" "$(DRAFT)")
 
-FORMATTED := $(wildcard src/*.* src/*/*.* kernels/*.* tests/*.mm bench/*.mm)
+FORMATTED := $(wildcard include/*.h src/*.* src/*/*.* kernels/*.* tests/*.mm bench/*.mm)
 format:
 	xcrun clang-format -i $(FORMATTED)
 
